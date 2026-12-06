@@ -5,6 +5,8 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['src/**/*.spec.ts', 'test/**/*.e2e-spec.ts'],
+    // Each integration worker boots its own PGlite WebAssembly database.
+    maxWorkers: 2,
     hookTimeout: 30000,
     coverage: {
       provider: 'v8',
