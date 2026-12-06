@@ -1,18 +1,17 @@
 import { Injectable } from '@nestjs/common';
 import type { SessionUser } from '../auth/auth.types.js';
 
-export const ALL_INVENTORY_ROOM = 'stocksync:locations:all';
-
 export function inventoryLocationRoom(locationId: string): string {
   return `stocksync:location:${locationId}`;
 }
 
+/** One room per granted location; no user joins a shared all-locations room. */
 export function inventorySubscriptionRooms(user: SessionUser): string[] {
-  return user.role === 'associate' ? [inventoryLocationRoom(user.homeLocationId)] : [ALL_INVENTORY_ROOM];
+  return user.locationIds.map(inventoryLocationRoom);
 }
 
 export function inventoryEventRooms(locationId: string): string[] {
-  return [inventoryLocationRoom(locationId), ALL_INVENTORY_ROOM];
+  return [inventoryLocationRoom(locationId)];
 }
 
 export interface StockChangedEvent {

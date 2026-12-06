@@ -15,11 +15,11 @@ export class InventoryService {
     private readonly reservations: InventoryReservationService,
   ) {}
 
-  listLocations(locationId?: string): Promise<LocationItem[]> {
-    return this.reads.listLocations(locationId);
+  listLocations(locationIds: string[]): Promise<LocationItem[]> {
+    return this.reads.listLocations(locationIds);
   }
 
-  listInventory(filters: { locationId?: string; search?: string; category?: string }): Promise<InventoryItem[]> {
+  listInventory(filters: { locationIds: string[]; search?: string; category?: string }): Promise<InventoryItem[]> {
     return this.reads.listInventory(filters);
   }
 
@@ -27,24 +27,24 @@ export class InventoryService {
     return this.reads.listCategories();
   }
 
-  getOverview(locationId?: string) {
-    return this.reads.getOverview(locationId);
+  getOverview(locationIds: string[]) {
+    return this.reads.getOverview(locationIds);
   }
 
-  listLedger(locationId?: string, limit?: number): Promise<LedgerEntry[]> {
-    return this.reads.listLedger(locationId, limit);
+  listLedger(locationIds: string[], limit?: number): Promise<LedgerEntry[]> {
+    return this.reads.listLedger(locationIds, limit);
   }
 
-  getLedgerMovement(id: string, locationId?: string): Promise<LedgerEntry> {
-    return this.reads.getLedgerMovement(id, locationId);
+  getLedgerMovement(id: string, locationIds: string[]): Promise<LedgerEntry> {
+    return this.reads.getLedgerMovement(id, locationIds);
   }
 
-  listTransfers(locationId?: string): Promise<TransferItem[]> {
-    return this.reads.listTransfers(locationId);
+  listTransfers(locationIds: string[]): Promise<TransferItem[]> {
+    return this.reads.listTransfers(locationIds);
   }
 
-  listReservations(locationId?: string): Promise<ReservationItem[]> {
-    return this.reads.listReservations(locationId);
+  listReservations(locationIds: string[]): Promise<ReservationItem[]> {
+    return this.reads.listReservations(locationIds);
   }
 
   receiveStock(input: Parameters<InventoryStockService['receiveStock']>[0], user: SessionUser, key: string) {

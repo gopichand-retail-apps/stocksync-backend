@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { ConflictException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { z } from 'zod';
 import { DatabaseService, type StockSyncTransaction } from '../database/database.service.js';
 import type { SessionUser } from '../auth/auth.types.js';
+import { assertLocationGrant } from '../auth/location-scope.js';
 
 interface BalanceRow extends Record<string, unknown> {
   onHand: number;
@@ -94,9 +95,7 @@ export class InventoryTransactionService {
   }
 
   assertLocationAccess(user: SessionUser, locationId: string): void {
-    if (user.role === 'associate' && user.homeLocationId !== locationId) {
-      throw new NotFoundException('Location was not found');
-    }
+    assertLocationGrant(user, locationId);
   }
 
   private replayResult<T extends object>(

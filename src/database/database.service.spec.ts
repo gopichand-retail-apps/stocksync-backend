@@ -38,7 +38,7 @@ describe('DatabaseService', () => {
         (SELECT COUNT(*)::integer FROM stock_ledger) AS ledger_rows
     `);
 
-    expect(result.rows[0]).toEqual({ locations: 3, skus: 6, users: 3, ledger_rows: 18 });
+    expect(result.rows[0]).toEqual({ locations: 3, skus: 6, users: 5, ledger_rows: 18 });
   });
 
   it('keeps demo passwords out of the stored account records', async () => {
@@ -58,7 +58,7 @@ describe('DatabaseService', () => {
         (SELECT COUNT(*)::integer FROM users) AS user_count
     `);
 
-    expect(result.rows[0]).toEqual({ migration_count: 1, user_count: 3 });
+    expect(result.rows[0]).toEqual({ migration_count: 2, user_count: 5 });
     const scalar = await database.query<{ value: number }>('SELECT 1::integer AS value');
     expect(scalar.rows).toEqual([{ value: 1 }]);
   });

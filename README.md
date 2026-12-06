@@ -31,7 +31,17 @@ The API listens on `http://127.0.0.1:5402/api/v1`. The frontend runs on port `54
 
 The database uses PGlite, an embedded PostgreSQL-compatible engine; Docker and a separate PostgreSQL server are not required. Data persists under `data/stocksync/` by default and is ignored by Git. Set `STOCKSYNC_DATA_DIR` to use another local directory, or set it to `memory://` for an isolated in-memory server. Seed records are synthetic.
 
-Seeded users are `associate@stocksync.test`, `manager@stocksync.test`, and `auditor@stocksync.test`. Their demo password is `stock-demo-only`; set `STOCKSYNC_DEMO_PASSWORD` before the first seed to choose another local demo password. Passwords are stored as Argon2id hashes.
+Seeded users are `associate@stocksync.test`, `manager@stocksync.test`, and `auditor@stocksync.test`, plus two single-location users for isolation checks, `manager.north@stocksync.test` and `auditor.north@stocksync.test`, who are granted only Northline Store. Their demo password is `stock-demo-only`; set `STOCKSYNC_DEMO_PASSWORD` before the first seed to choose another local demo password. Passwords are stored as Argon2id hashes.
+
+## Assigned locations (STK-02)
+
+Users read and change stock only at locations listed in `location_grants`. The session stores only the user id;
+role, `is_active` and grants are re-read on every request, so a deactivated user gets 401 `SESSION_REVOKED` (the
+session and its live sockets end) and a downgraded role gets 403 `ROLE_REQUIRED` on the next request. A location
+that is not granted answers 404 `LOCATION_NOT_FOUND` whether it appears in a query parameter, a body or a record
+id. Socket.IO joins one room per granted location. Migration 002 backfills associates with their home location and
+existing managers and auditors with every location; there is no admin route for grants yet, so they change in the
+database only. The role/resource/action matrix is in [docs/architecture.md](docs/architecture.md#role-resource-and-action-matrix).
 
 The development-only `GET /api/v1/auth/synthetic-roles` endpoint returns active role codes only.
 It does not return account identities or credentials and responds with 404 in production.

@@ -8,12 +8,14 @@ import pino from 'pino';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import { pinoHttp } from 'pino-http';
 import session from 'express-session';
-import { Server } from 'socket.io';
 import { AppModule } from './app.module.js';
 import { APP_VERSION } from './app-version.js';
 import { ApiExceptionFilter } from './common/api-exception.filter.js';
-import { StockEventsService, inventoryEventRooms, inventorySubscriptionRooms } from './common/stock-events.service.js';
-import { SESSION_COOKIE_NAME } from './auth/auth.controller.js';
+import { attachLiveUpdates } from './common/live-updates.js';
+import { SessionSocketRegistry } from './common/session-sockets.service.js';
+import { StockEventsService } from './common/stock-events.service.js';
+import { AuthService } from './auth/auth.service.js';
+import { SESSION_COOKIE_NAME } from './auth/session.constants.js';
 
 const requestIdPattern = /^[a-zA-Z0-9._-]{8,64}$/;
 
@@ -22,7 +24,7 @@ type LogRequest = {
   headers: IncomingHttpHeaders;
   method?: string;
   url?: string;
-  session?: { user?: { id: string } };
+  session?: { userId?: string };
 };
 
 type LogResponse = Pick<ServerResponse, 'getHeader' | 'statusCode'>;
@@ -31,7 +33,7 @@ function completionLogFields(request: LogRequest, response: LogResponse, session
   const traceHeader = request.headers['x-trace-id'];
   const requestId = String(request.id);
   const errorCode = response.getHeader('X-Error-Code');
-  const userId = request.session?.user?.id;
+  const userId = request.session?.userId;
   const userIdHash = userId ? createHash('sha256').update(`${sessionSecret}:${userId}`).digest('hex') : undefined;
 
   return {
@@ -156,27 +158,13 @@ export async function bootstrap(port = Number(process.env.PORT ?? 5402)): Promis
   app.enableShutdownHooks();
   await app.init();
 
-  const socketServer = new Server(app.getHttpServer(), {
-    path: '/socket.io',
-    cors: { origin: [...allowedOrigins], credentials: true },
-  });
-  socketServer.engine.use(sessionMiddleware);
-  socketServer.use((socket, next) => {
-    const user = socket.request.session?.user;
-    if (!user) return next(new Error('Authentication required'));
-
-    const roomJoin = Promise.all(
-      inventorySubscriptionRooms(user).map(async (room) => {
-        await socket.join(room);
-      }),
-    );
-    void roomJoin.then(
-      () => next(),
-      () => next(new Error('Inventory subscription unavailable')),
-    );
-  });
-  app.get(StockEventsService).attachPublisher((event) => {
-    socketServer.to(inventoryEventRooms(event.locationId)).emit('inventory.updated', event);
+  attachLiveUpdates({
+    httpServer: app.getHttpServer(),
+    allowedOrigins,
+    sessionMiddleware,
+    auth: app.get(AuthService),
+    sockets: app.get(SessionSocketRegistry),
+    events: app.get(StockEventsService),
   });
 
   await app.listen(port, '127.0.0.1');

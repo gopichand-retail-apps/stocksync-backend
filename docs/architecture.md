@@ -72,7 +72,8 @@ Trust boundaries:
 - The browser is an untrusted client. Search, filters, role selection, location IDs, quantities, and notes are validated or authorized by the API.
 - The local API binds to loopback. Vite proxies browser calls to the API, avoiding a browser-held service key.
 - The API owns inventory state. The browser never calculates authoritative balances or prices.
-- Socket.IO uses the same server-side session as HTTP and assigns room subscriptions based on the authenticated role and home location.
+- Socket.IO uses the same server-side session as HTTP. The handshake re-reads the user from the database and joins one room per granted location; there is no shared all-locations room.
+- The session stores only the user id. Role, `is_active` and location grants are re-read from PGlite on every guarded request (STK-02), so a revoked or changed user loses access on the next request.
 - PGlite files remain local under `stocksync-backend/data/stocksync/` unless `STOCKSYNC_DATA_DIR` is set.
 
 ## 3. Source ownership and module map
@@ -82,8 +83,9 @@ Trust boundaries:
 | [src/main.ts](../src/main.ts)                                                                                                                                                                                                                                    | Process bootstrap, HTTP composition, and configuration                       |
 | [src/app.controller.ts](../src/app.controller.ts)<br>[src/auth/auth.controller.ts](../src/auth/auth.controller.ts)<br>[src/inventory/inventory.controller.ts](../src/inventory/inventory.controller.ts)                                                          | HTTP route and request-adapter owners                                        |
 | [src/app.service.ts](../src/app.service.ts)<br>[src/auth/auth.service.ts](../src/auth/auth.service.ts)<br>[src/common/stock-events.service.ts](../src/common/stock-events.service.ts)<br>[src/database/database.service.ts](../src/database/database.service.ts) | Application workflow/state-machine owners                                    |
-| [src/database/migrations/001_initial_schema.ts](../src/database/migrations/001_initial_schema.ts)<br>[src/inventory/inventory.schemas.ts](../src/inventory/inventory.schemas.ts)                                                                                 | Validation/schema and migration authority                                    |
+| [src/database/migrations/001_initial_schema.ts](../src/database/migrations/001_initial_schema.ts)<br>[src/database/migrations/002_location_grants.ts](../src/database/migrations/002_location_grants.ts)<br>[src/inventory/inventory.schemas.ts](../src/inventory/inventory.schemas.ts)                                                                                 | Validation/schema and migration authority                                    |
 | [src/auth/auth.controller.ts](../src/auth/auth.controller.ts)<br>[src/auth/auth.module.ts](../src/auth/auth.module.ts)<br>[src/auth/auth.service.ts](../src/auth/auth.service.ts)                                                                                | Existing session/role/limiter modules; their presence is not a hosting claim |
+| [src/auth/session.guard.ts](../src/auth/session.guard.ts)<br>[src/auth/session.service.ts](../src/auth/session.service.ts)<br>[src/auth/location-scope.ts](../src/auth/location-scope.ts)<br>[src/common/session-sockets.service.ts](../src/common/session-sockets.service.ts)<br>[src/common/live-updates.ts](../src/common/live-updates.ts) | Per-request user reload, session end/rotation, grant scoping (404 for ungranted locations), socket tracking per session, and the room-per-grant Socket.IO attachment |
 | [src/common/api-exception.filter.ts](../src/common/api-exception.filter.ts)                                                                                                                                                                                      | Safe errors, origin handling, or request correlation as implemented          |
 | [docs/openapi.yaml](../docs/openapi.yaml)                                                                                                                                                                                                                        | Published request/response contract source                                   |
 | [test](../test)                                                                                                                                                                                                                                                  | Existing test/support directory; configured does not mean rerun              |
@@ -154,15 +156,22 @@ idempotency record. The movement ID is the receipt ID, and the intent key is its
 replay after logout returning HTTP 401, with one movement and one balance increase.
 
 `GET /api/v1/ledger/{id}` queries a single movement by UUID independently of
-the 40-row recent-history window. The lookup uses the session's associate location
-scope in the query and returns HTTP 404 for missing or out-of-scope movements.
-Managers and auditors retain their existing global read scope.
+the 40-row recent-history window. The lookup is limited to the session user's granted
+locations in the query itself and returns HTTP 404 for missing or ungranted movements,
+so the two cases look identical.
 
-Transfer receipt and reservation release recheck the session's location scope
-against the stored result before replay returns it. The controller also re-runs
-the session, role, and CSRF guards. Roles and home locations are snapshots made
-at login. Immediate session-role revocation and live membership enforcement require
-a separate design and verification before shared use.
+STK-02 assigned locations: sign-in stores only the user id in the session. `SessionGuard`
+reloads role, `is_active` and the `location_grants` rows on every guarded request. A
+missing or deactivated user destroys the session, clears the cookie, disconnects the
+session's sockets and answers HTTP 401 `SESSION_REVOKED`; a changed role or grant list
+applies to that same request and moves the session's live sockets between location rooms.
+Every list, detail, ledger, transfer, count, adjustment and reservation route filters by the
+grants on the server. A location the user is not granted answers HTTP 404
+`LOCATION_NOT_FOUND` for query parameters, bodies and record IDs alike (never 403, so
+existence is not disclosed); a role that may not perform the action answers HTTP 403
+`ROLE_REQUIRED` before the location is considered. A transfer needs a grant at its source
+to be created and a grant at its destination to be received. Replays of a stored transfer
+receipt or reservation release recheck the current grants before returning the result.
 
 Stale cycle-count writes return HTTP 409 with `COUNT_STALE` so the frontend can
 fetch the current balance and request a new physical count.
@@ -178,6 +187,8 @@ erDiagram
   LOCATIONS ||--o{ INVENTORY : holds
   SKUS ||--o{ INVENTORY : identifies
   USERS ||--o{ STOCK_LEDGER : records
+  USERS ||--o{ LOCATION_GRANTS : holds
+  LOCATIONS ||--o{ LOCATION_GRANTS : scopes
   LOCATIONS ||--o{ STOCK_LEDGER : scopes
   SKUS ||--o{ STOCK_LEDGER : identifies
   LOCATIONS ||--o{ TRANSFERS : source
@@ -189,7 +200,7 @@ erDiagram
   INVENTORY ||--o{ CYCLE_COUNTS : counts
 ```
 
-`inventory` stores on-hand, reserved, and optimistic version values with database checks. `stock_ledger` records movements. Transfers and reservations have explicit state. State-changing operations and their ledger entries are committed transactionally with bounded idempotency records.
+`location_grants(user_id, location_id)` (migration 002, both columns keyed and referenced) lists where a user may act. The migration backfills associates with their home location and every existing manager and auditor with every existing location, so seeded users see what they saw before. A fresh seed adds `manager.north@stocksync.test` and `auditor.north@stocksync.test`, each granted only `loc-north`, for isolation tests; an existing database is not given those two users. `inventory` stores on-hand, reserved, and optimistic version values with database checks. `stock_ledger` records movements. Transfers and reservations have explicit state. State-changing operations and their ledger entries are committed transactionally with bounded idempotency records.
 
 ## 7. API and internal contracts
 
@@ -204,9 +215,9 @@ All API routes are under `/api/v1`.
 | `GET /health`                                                                         | Public, local only                           | Process health contract                              |
 | `POST /auth/login`                                                                    | Public, rate limited                         | Argon2id demo login; rotates the session ID          |
 | `GET /auth/synthetic-roles`                                                           | Public, development only                     | Active role codes only; no identities or credentials |
-| `GET /auth/session`                                                                   | Public                                       | Current server-side session and CSRF token           |
+| `GET /auth/session`                                                                   | Public                                       | Current user (re-read from the database) and CSRF token; a revoked user is signed out |
 | `POST /auth/logout`                                                                   | Authenticated + CSRF                         | Destroy session                                      |
-| `GET /locations`, `/inventory`, `/overview`, `/ledger`, `/transfers`, `/reservations` | Authenticated                                | Read models with associate location scope            |
+| `GET /locations`, `/inventory`, `/overview`, `/ledger`, `/transfers`, `/reservations` | Authenticated                                | Read models limited to the user's granted locations; 404 `LOCATION_NOT_FOUND` for others |
 | `POST /receipts`, `/transfers`, `/cycle-counts`, `/adjustments`, `/reservations`      | Authenticated, CSRF, role gated              | Validated idempotent state changes                   |
 | `PATCH /transfers/:id/receive`, `/reservations/:id/release`                           | Authenticated, CSRF, role and resource scope | Resolve transfer or reservation                      |
 
@@ -228,9 +239,28 @@ The isolated E2E runner tests both modes against a seeded API on ports 5403/5404
 in-memory PGlite and makes the unselected endpoint unreachable; live-selection E2E verifies
 routing, not a real database integration.
 
-Stock-change events contain only location ID, SKU ID, version, and event type. Associates subscribe only to their home-location room; managers and auditors subscribe to the global read room. Events publish to the affected location and global readers after the database operation commits.
+Stock-change events contain only location ID, SKU ID, version, and event type. Each socket joins one room per location its user is granted and no shared room; events publish only to the room of the affected location after the database operation commits. Logout, revocation and a new sign-in on the same cookie disconnect that session's sockets, and a changed grant list moves them between rooms on the session's next request.
 
 The versioned [OpenAPI 3.1 contract](openapi.yaml) documents HTTP request/response shapes, cookie authentication, CSRF, idempotency headers, and common error responses. Strict Zod schemas remain the runtime enforcement boundary; the OpenAPI file is a maintained contract, not generated from those schemas.
+
+### Role, resource and action matrix
+
+"Granted" means the location is in the user's `location_grants`. Anything outside the grants answers 404; a role that
+cannot perform an action answers 403 `ROLE_REQUIRED`; an unknown or deactivated user answers 401 `SESSION_REVOKED`.
+
+| Resource / action                                                    | associate                         | inventory_manager                 | auditor                    |
+| -------------------------------------------------------------------- | --------------------------------- | --------------------------------- | -------------------------- |
+| `GET /locations`, `/inventory`, `/overview`, `/ledger`, `/ledger/:id` | Granted locations                 | Granted locations                 | Granted locations          |
+| `GET /transfers`                                                     | Transfers touching a grant        | Transfers touching a grant        | Transfers touching a grant |
+| `GET /reservations`                                                  | Granted locations                 | Granted locations                 | Granted locations          |
+| `POST /receipts`, `POST /cycle-counts`                               | Granted location                  | Granted location                  | Denied (403)               |
+| `POST /adjustments`                                                  | Denied (403)                      | Granted location                  | Denied (403)               |
+| `POST /transfers`                                                    | Denied (403)                      | Grant at the source               | Denied (403)               |
+| `PATCH /transfers/:id/receive`                                       | Grant at the destination          | Grant at the destination          | Denied (403)               |
+| `POST /reservations`, `PATCH /reservations/:id/release`              | Granted location                  | Granted location                  | Denied (403)               |
+| Socket.IO `inventory.updated`                                        | One room per granted location     | One room per granted location     | One room per granted location |
+
+Default grants after migration 002: associates their home location; managers and auditors every location that existed.
 
 ## 8. Security, privacy, and egress
 
@@ -293,6 +323,7 @@ The two Git repositories remain separate. Each owns one maintained README and th
 | -------------------------------- | ----------------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Repository-local architecture    | Guide available in this checkout and linked from README           | docs/architecture.md; README.md    | Documented and validated                                      | File, link, and diagram checks         | Keep documentation consistent with source changes                                                                                                                                                |
 | API composition and domain state | Preserve existing workflows and failure states                    | src/main.ts and source map         | Implemented; application verification limits are listed below | Current source and existing app design | The OpenAPI duplicate mapping is corrected. Archived npm start scripts still use Unix syntax. Production sessions, persistence, retry safety, and WebSocket hosting require separate validation. |
+| Assigned locations (STK-02)      | Users read and change stock only at granted locations; a revoked or changed user loses access on the next request, including sockets | src/auth/session.guard.ts; src/auth/location-scope.ts; src/database/migrations/002_location_grants.ts; src/common/live-updates.ts | Implemented; local synthetic sessions only | test/assigned-locations.e2e-spec.ts; test/live-membership.e2e-spec.ts; src/database/location-grants.spec.ts | Grants are managed only in the database (no admin API or UI); local sessions are not a production identity boundary |
 | Public deployment                | Verified identity, data durability, recovery, and hosted behavior | Existing deployment/API boundaries | Needs separate hardening/verification                         | No new hosted evidence                 | Local checks do not establish production readiness                                                                                                                                               |
 
 ## 13. Dated verification and limitations

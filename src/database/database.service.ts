@@ -3,9 +3,13 @@ import { join } from 'node:path';
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { PGlite } from '@electric-sql/pglite';
 import { initialSchema } from './migrations/001_initial_schema.js';
+import { locationGrantsMigration } from './migrations/002_location_grants.js';
 import { seedDemoData } from './seed.js';
 
-const INITIAL_MIGRATION = '001_initial_schema';
+const MIGRATIONS = [
+  { version: '001_initial_schema', sql: initialSchema },
+  { version: '002_location_grants', sql: locationGrantsMigration },
+];
 type TransactionClient = Parameters<Parameters<PGlite['transaction']>[0]>[0];
 
 export type StockSyncTransaction = TransactionClient;
@@ -38,14 +42,15 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       )
     `);
 
-    const result = await this.client.query<{ version: string }>(
-      'SELECT version FROM schema_migrations WHERE version = $1',
-      [INITIAL_MIGRATION],
-    );
-    if (result.rows.length === 0) {
+    for (const migration of MIGRATIONS) {
+      const applied = await this.client.query<{ version: string }>(
+        'SELECT version FROM schema_migrations WHERE version = $1',
+        [migration.version],
+      );
+      if (applied.rows.length > 0) continue;
       await this.client.transaction(async (tx) => {
-        await tx.exec(initialSchema);
-        await tx.query('INSERT INTO schema_migrations (version) VALUES ($1)', [INITIAL_MIGRATION]);
+        await tx.exec(migration.sql);
+        await tx.query('INSERT INTO schema_migrations (version) VALUES ($1)', [migration.version]);
       });
     }
 

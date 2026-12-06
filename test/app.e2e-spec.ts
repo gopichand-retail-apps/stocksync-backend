@@ -265,7 +265,7 @@ describe('AppController (e2e)', () => {
       .expect(200, [{ id: 'loc-central', code: 'CTR-01', name: 'Central Market', region: 'Bay Area' }]);
     await associate.get('/api/v1/transfers').expect(200);
     await associate.get('/api/v1/inventory?locationId=loc-central').expect(200);
-    await associate.get('/api/v1/inventory?locationId=loc-north').expect(403);
+    await associate.get('/api/v1/inventory?locationId=loc-north').expect(404);
     await associate
       .post('/api/v1/receipts')
       .set('X-CSRF-Token', associateLogin.body.csrfToken)

@@ -20,6 +20,7 @@ describe('Inventory concurrency recovery', () => {
     displayName: 'Morgan Patel',
     role: 'inventory_manager',
     homeLocationId: 'loc-central',
+    locationIds: ['loc-central', 'loc-harbor', 'loc-north'],
   };
   let database: DatabaseService;
   let transactions: InventoryTransactionService;
@@ -67,7 +68,7 @@ describe('Inventory concurrency recovery', () => {
   }
 
   it('rolls back a cycle-count variance when the version-guarded update loses a race', async () => {
-    const initial = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const initial = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (item) => item.skuId === 'sku-coffee',
     );
     if (!initial) throw new Error('Seeded test inventory is missing');
@@ -86,7 +87,7 @@ describe('Inventory concurrency recovery', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    const current = (await inventory.listInventory({ locationId: initial.locationId })).find(
+    const current = (await inventory.listInventory({ locationIds: [initial.locationId] })).find(
       (item) => item.skuId === initial.skuId,
     );
     const cycleCounts = await database.query<{ id: string }>(
@@ -98,7 +99,7 @@ describe('Inventory concurrency recovery', () => {
   });
 
   it('rejects a transfer when source stock changes after the initial balance read', async () => {
-    const initial = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const initial = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (item) => item.skuId === 'sku-coffee',
     );
     if (!initial) throw new Error('Seeded test inventory is missing');
@@ -122,7 +123,7 @@ describe('Inventory concurrency recovery', () => {
       ),
     ).rejects.toBeInstanceOf(ConflictException);
 
-    const current = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const current = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (item) => item.skuId === initial.skuId,
     );
     const transfers = await database.query<{ id: string }>(
@@ -139,7 +140,7 @@ describe('Inventory concurrency recovery', () => {
       manager,
       randomUUID(),
     );
-    const destinationBefore = (await inventory.listInventory({ locationId: 'loc-north' })).find(
+    const destinationBefore = (await inventory.listInventory({ locationIds: ['loc-north'] })).find(
       (item) => item.skuId === 'sku-coffee',
     );
     if (!destinationBefore) throw new Error('Seeded destination inventory is missing');
@@ -149,7 +150,7 @@ describe('Inventory concurrency recovery', () => {
       ConflictException,
     );
 
-    const destinationAfter = (await inventory.listInventory({ locationId: 'loc-north' })).find(
+    const destinationAfter = (await inventory.listInventory({ locationIds: ['loc-north'] })).find(
       (item) => item.skuId === 'sku-coffee',
     );
     const storedTransfer = await database.query<{ status: string }>('SELECT status FROM transfers WHERE id = $1', [
@@ -165,7 +166,7 @@ describe('Inventory concurrency recovery', () => {
       manager,
       randomUUID(),
     );
-    const before = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const before = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (item) => item.skuId === 'sku-coffee',
     );
     if (!before) throw new Error('Seeded inventory is missing');
@@ -175,7 +176,7 @@ describe('Inventory concurrency recovery', () => {
       ConflictException,
     );
 
-    const after = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const after = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (item) => item.skuId === 'sku-coffee',
     );
     const storedReservation = await database.query<{ status: string }>(

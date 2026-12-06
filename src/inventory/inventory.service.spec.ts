@@ -18,6 +18,7 @@ describe('InventoryService', () => {
     displayName: 'Morgan Patel',
     role: 'inventory_manager',
     homeLocationId: 'loc-central',
+    locationIds: ['loc-central', 'loc-harbor', 'loc-north'],
   };
   const associate: SessionUser = {
     id: 'user-associate',
@@ -25,6 +26,7 @@ describe('InventoryService', () => {
     displayName: 'Jamie Lee',
     role: 'associate',
     homeLocationId: 'loc-central',
+    locationIds: ['loc-central'],
   };
   let database: DatabaseService;
   let inventory: InventoryService;
@@ -59,7 +61,7 @@ describe('InventoryService', () => {
     const input = { locationId: 'loc-central', skuId: 'sku-coffee', quantity: 3 };
     const first = await inventory.receiveStock(input, manager, 'receipt-test-0001');
     const replay = await inventory.receiveStock(input, manager, 'receipt-test-0001');
-    const item = (await inventory.listInventory({ locationId: input.locationId })).find(
+    const item = (await inventory.listInventory({ locationIds: [input.locationId] })).find(
       (row) => row.skuId === input.skuId,
     );
 
@@ -87,7 +89,7 @@ describe('InventoryService', () => {
   });
 
   it('limits associates to their home location before reading or mutating stock', async () => {
-    await expect(inventory.listLocations(associate.homeLocationId)).resolves.toHaveLength(1);
+    await expect(inventory.listLocations([associate.homeLocationId])).resolves.toHaveLength(1);
     await expect(
       inventory.receiveStock(
         { locationId: 'loc-north', skuId: 'sku-coffee', quantity: 1 },
@@ -98,17 +100,17 @@ describe('InventoryService', () => {
   });
 
   it('serves filtered inventory, category, overview, ledger, transfer, and reservation read models', async () => {
-    const locations = await inventory.listLocations();
+    const locations = await inventory.listLocations(['loc-central', 'loc-harbor', 'loc-north']);
     const filtered = await inventory.listInventory({
-      locationId: 'loc-central',
+      locationIds: ['loc-central'],
       search: 'coffee',
       category: 'Grocery',
     });
     const categories = await inventory.listCategories();
-    const summary = await inventory.getOverview('loc-central');
-    const ledger = await inventory.listLedger('loc-central', 2);
-    const transfers = await inventory.listTransfers('loc-central');
-    const reservations = await inventory.listReservations('loc-central');
+    const summary = await inventory.getOverview(['loc-central']);
+    const ledger = await inventory.listLedger(['loc-central'], 2);
+    const transfers = await inventory.listTransfers(['loc-central']);
+    const reservations = await inventory.listReservations(['loc-central']);
 
     expect(locations).toHaveLength(3);
     expect(filtered.map((item) => item.skuId)).toEqual(['sku-coffee']);
@@ -136,7 +138,7 @@ describe('InventoryService', () => {
     expect(transfer.status).toBe('in_transit');
     expect(received.status).toBe('received');
     expect(received.onHand).toBe(19);
-    expect((await inventory.listTransfers())[0]?.status).toBe('received');
+    expect((await inventory.listTransfers(['loc-central', 'loc-harbor', 'loc-north']))[0]?.status).toBe('received');
   });
 
   it('receives a transfer only once when separate requests race', async () => {
@@ -150,7 +152,7 @@ describe('InventoryService', () => {
       manager,
       'transfer-race-create-0001',
     );
-    const before = (await inventory.listInventory({ locationId: 'loc-harbor' })).find(
+    const before = (await inventory.listInventory({ locationIds: ['loc-harbor'] })).find(
       (row) => row.skuId === 'sku-soap',
     );
     if (!before) throw new Error('Seeded test inventory is missing');
@@ -161,8 +163,10 @@ describe('InventoryService', () => {
     ]);
     const fulfilled = results.filter((result) => result.status === 'fulfilled');
     const rejected = results.find((result) => result.status === 'rejected');
-    const after = (await inventory.listInventory({ locationId: 'loc-harbor' })).find((row) => row.skuId === 'sku-soap');
-    const receiptEntries = (await inventory.listLedger('loc-harbor', 100)).filter(
+    const after = (await inventory.listInventory({ locationIds: ['loc-harbor'] })).find(
+      (row) => row.skuId === 'sku-soap',
+    );
+    const receiptEntries = (await inventory.listLedger(['loc-harbor'], 100)).filter(
       (entry) => entry.referenceId === transfer.id && entry.movementType === 'transfer_in',
     );
 
@@ -196,7 +200,7 @@ describe('InventoryService', () => {
       manager,
       'transfer-replay-current-scope-create',
     );
-    const formerReceiver = { ...associate, homeLocationId: 'loc-north' };
+    const formerReceiver = { ...associate, homeLocationId: 'loc-north', locationIds: ['loc-north'] };
     const key = 'transfer-replay-current-scope-receive';
     const received = await inventory.receiveTransfer(transfer.id, formerReceiver, key);
     await expect(inventory.receiveTransfer(transfer.id, formerReceiver, key)).resolves.toEqual(received);
@@ -204,7 +208,7 @@ describe('InventoryService', () => {
   });
 
   it('rechecks location scope before replaying a reservation release for the same actor', async () => {
-    const formerOwner = { ...associate, homeLocationId: 'loc-north' };
+    const formerOwner = { ...associate, homeLocationId: 'loc-north', locationIds: ['loc-north'] };
     const reservation = await inventory.reserveStock(
       { locationId: 'loc-north', skuId: 'sku-coffee', quantity: 1 },
       formerOwner,
@@ -219,7 +223,7 @@ describe('InventoryService', () => {
   });
 
   it('rejects a cycle count opened against a stale stock version', async () => {
-    const original = (await inventory.listInventory({ locationId: 'loc-harbor' })).find(
+    const original = (await inventory.listInventory({ locationIds: ['loc-harbor'] })).find(
       (row) => row.skuId === 'sku-tea',
     );
     if (!original) throw new Error('Seeded test inventory is missing');
@@ -244,7 +248,7 @@ describe('InventoryService', () => {
   });
 
   it('records an unchanged physical count without creating a stock movement', async () => {
-    const current = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const current = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (row) => row.skuId === 'sku-bags',
     );
     if (!current) throw new Error('Seeded test inventory is missing');
@@ -265,7 +269,7 @@ describe('InventoryService', () => {
   });
 
   it('records a nonzero cycle-count variance and updates the stock ledger', async () => {
-    const current = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const current = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (row) => row.skuId === 'sku-bags',
     );
     if (!current) throw new Error('Seeded test inventory is missing');
@@ -280,10 +284,10 @@ describe('InventoryService', () => {
       manager,
       'cycle-count-variance-0001',
     );
-    const updated = (await inventory.listInventory({ locationId: current.locationId })).find(
+    const updated = (await inventory.listInventory({ locationIds: [current.locationId] })).find(
       (row) => row.skuId === current.skuId,
     );
-    const entry = (await inventory.listLedger(current.locationId, 100)).find(
+    const entry = (await inventory.listLedger([current.locationId], 100)).find(
       (row) => row.referenceId === result.id && row.movementType === 'count_adjustment',
     );
 
@@ -298,7 +302,7 @@ describe('InventoryService', () => {
       manager,
       'cycle-count-floor-reserve-0001',
     );
-    const current = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const current = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (row) => row.skuId === 'sku-coffee',
     );
     if (!current) throw new Error('Seeded test inventory is missing');
@@ -318,7 +322,7 @@ describe('InventoryService', () => {
   });
 
   it('applies documented positive adjustments and rejects stock below reservations', async () => {
-    const initial = (await inventory.listInventory({ locationId: 'loc-harbor' })).find(
+    const initial = (await inventory.listInventory({ locationIds: ['loc-harbor'] })).find(
       (row) => row.skuId === 'sku-soap',
     );
     if (!initial) throw new Error('Seeded test inventory is missing');
@@ -398,7 +402,7 @@ describe('InventoryService', () => {
       manager,
       'reservation-race-create-0001',
     );
-    const before = (await inventory.listInventory({ locationId: 'loc-north' })).find(
+    const before = (await inventory.listInventory({ locationIds: ['loc-north'] })).find(
       (row) => row.skuId === reservation.skuId,
     );
     if (!before) throw new Error('Seeded test inventory is missing');
@@ -409,7 +413,7 @@ describe('InventoryService', () => {
     ]);
     const fulfilled = results.filter((result) => result.status === 'fulfilled');
     const rejected = results.find((result) => result.status === 'rejected');
-    const after = (await inventory.listInventory({ locationId: 'loc-north' })).find(
+    const after = (await inventory.listInventory({ locationIds: ['loc-north'] })).find(
       (row) => row.skuId === reservation.skuId,
     );
 
@@ -427,7 +431,7 @@ describe('InventoryService', () => {
     };
     await inventory.reserveStock({ ...input, quantity: 11 }, manager, 'reservation-last-unit-setup-0001');
 
-    const beforeRace = (await inventory.listInventory({ locationId: input.locationId })).find(
+    const beforeRace = (await inventory.listInventory({ locationIds: [input.locationId] })).find(
       (row) => row.skuId === input.skuId,
     );
     expect(beforeRace).toBeDefined();
@@ -447,7 +451,7 @@ describe('InventoryService', () => {
     }
     expect(rejected.reason).toBeInstanceOf(ConflictException);
 
-    const afterRace = (await inventory.listInventory({ locationId: input.locationId })).find(
+    const afterRace = (await inventory.listInventory({ locationIds: [input.locationId] })).find(
       (row) => row.skuId === input.skuId,
     );
     expect(afterRace?.reserved).toBe(beforeRace.onHand);

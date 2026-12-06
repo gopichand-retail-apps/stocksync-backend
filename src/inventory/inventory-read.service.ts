@@ -17,17 +17,21 @@ const ledgerSelect = `SELECT
 export class InventoryReadService {
   constructor(private readonly database: DatabaseService) {}
 
-  async listLocations(locationId?: string): Promise<LocationItem[]> {
+  async listLocations(locationIds: string[]): Promise<LocationItem[]> {
     const result = await this.database.query<LocationItem>(
       `SELECT id, code, name, region FROM locations
-       WHERE is_active = TRUE AND ($1::text IS NULL OR id = $1)
+       WHERE is_active = TRUE AND id = ANY($1::text[])
        ORDER BY name`,
-      [locationId ?? null],
+      [locationIds],
     );
     return result.rows;
   }
 
-  async listInventory(filters: { locationId?: string; search?: string; category?: string }): Promise<InventoryItem[]> {
+  async listInventory(filters: {
+    locationIds: string[];
+    search?: string;
+    category?: string;
+  }): Promise<InventoryItem[]> {
     const result = await this.database.query<InventoryItem>(
       `SELECT
          s.id AS "skuId", s.sku, s.barcode, s.name, s.category, s.unit,
@@ -38,12 +42,12 @@ export class InventoryReadService {
        FROM inventory i
        JOIN skus s ON s.id = i.sku_id
        JOIN locations l ON l.id = i.location_id
-       WHERE ($1::text IS NULL OR l.id = $1)
+       WHERE l.id = ANY($1::text[])
          AND ($2::text = '' OR s.name ILIKE '%' || $2 || '%' OR s.sku ILIKE '%' || $2 || '%'
            OR s.barcode ILIKE '%' || $2 || '%')
          AND ($3::text IS NULL OR s.category = $3)
        ORDER BY (i.on_hand - i.reserved <= s.low_stock_threshold) DESC, s.name, l.name`,
-      [filters.locationId ?? null, filters.search ?? '', filters.category ?? null],
+      [filters.locationIds, filters.search ?? '', filters.category ?? null],
     );
     return result.rows;
   }
@@ -55,7 +59,7 @@ export class InventoryReadService {
     return result.rows.map((row) => row.category);
   }
 
-  async getOverview(locationId?: string) {
+  async getOverview(locationIds: string[]) {
     const [summary, inventory, activity, activeTransfers] = await Promise.all([
       this.database.query<{
         skuCount: number;
@@ -71,16 +75,16 @@ export class InventoryReadService {
              WHERE i.on_hand - i.reserved <= s.low_stock_threshold
            )::integer AS "lowStockCount"
          FROM inventory i JOIN skus s ON s.id = i.sku_id
-         WHERE ($1::text IS NULL OR i.location_id = $1)`,
-        [locationId ?? null],
+         WHERE i.location_id = ANY($1::text[])`,
+        [locationIds],
       ),
-      this.listInventory({ locationId }),
-      this.listLedger(locationId, 8),
+      this.listInventory({ locationIds }),
+      this.listLedger(locationIds, 8),
       this.database.query<{ count: number }>(
         `SELECT COUNT(*)::integer AS count FROM transfers
          WHERE status = 'in_transit'
-           AND ($1::text IS NULL OR from_location_id = $1 OR to_location_id = $1)`,
-        [locationId ?? null],
+           AND (from_location_id = ANY($1::text[]) OR to_location_id = ANY($1::text[]))`,
+        [locationIds],
       ),
     ]);
 
@@ -97,28 +101,28 @@ export class InventoryReadService {
     };
   }
 
-  async listLedger(locationId?: string, limit = 40): Promise<LedgerEntry[]> {
+  async listLedger(locationIds: string[], limit = 40): Promise<LedgerEntry[]> {
     const boundedLimit = Math.max(1, Math.min(limit, 100));
     const result = await this.database.query<LedgerEntry>(
       `${ledgerSelect}
-       WHERE ($1::text IS NULL OR entry.location_id = $1)
+       WHERE entry.location_id = ANY($1::text[])
        ORDER BY entry.created_at DESC LIMIT $2`,
-      [locationId ?? null, boundedLimit],
+      [locationIds, boundedLimit],
     );
     return result.rows;
   }
 
-  async getLedgerMovement(id: string, locationId?: string): Promise<LedgerEntry> {
+  async getLedgerMovement(id: string, locationIds: string[]): Promise<LedgerEntry> {
     const result = await this.database.query<LedgerEntry>(
-      `${ledgerSelect} WHERE entry.id = $1 AND ($2::text IS NULL OR entry.location_id = $2)`,
-      [id, locationId ?? null],
+      `${ledgerSelect} WHERE entry.id = $1 AND entry.location_id = ANY($2::text[])`,
+      [id, locationIds],
     );
     const movement = result.rows[0];
     if (!movement) throw new NotFoundException('Stock movement was not found');
     return movement;
   }
 
-  async listTransfers(locationId?: string): Promise<TransferItem[]> {
+  async listTransfers(locationIds: string[]): Promise<TransferItem[]> {
     const result = await this.database.query<TransferItem>(
       `SELECT
          transfer.id, transfer.sku_id AS "skuId", sku.sku, sku.name AS "productName",
@@ -132,14 +136,14 @@ export class InventoryReadService {
        JOIN locations source ON source.id = transfer.from_location_id
        JOIN locations destination ON destination.id = transfer.to_location_id
        JOIN users actor ON actor.id = transfer.created_by
-       WHERE ($1::text IS NULL OR transfer.from_location_id = $1 OR transfer.to_location_id = $1)
+       WHERE (transfer.from_location_id = ANY($1::text[]) OR transfer.to_location_id = ANY($1::text[]))
        ORDER BY transfer.created_at DESC LIMIT 100`,
-      [locationId ?? null],
+      [locationIds],
     );
     return result.rows;
   }
 
-  async listReservations(locationId?: string): Promise<ReservationItem[]> {
+  async listReservations(locationIds: string[]): Promise<ReservationItem[]> {
     const result = await this.database.query<ReservationItem>(
       `SELECT
          reservation.id, reservation.location_id AS "locationId", location.name AS "locationName",
@@ -151,9 +155,9 @@ export class InventoryReadService {
        JOIN skus sku ON sku.id = reservation.sku_id
        JOIN users actor ON actor.id = reservation.created_by
        WHERE reservation.status = 'active'
-         AND ($1::text IS NULL OR reservation.location_id = $1)
+         AND reservation.location_id = ANY($1::text[])
        ORDER BY reservation.created_at DESC LIMIT 100`,
-      [locationId ?? null],
+      [locationIds],
     );
     return result.rows;
   }

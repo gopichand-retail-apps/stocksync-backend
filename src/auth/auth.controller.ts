@@ -12,24 +12,30 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
+import { toPublicUser } from './auth.types.js';
 import { AuthService } from './auth.service.js';
 import { CsrfGuard } from './csrf.guard.js';
+import { SESSION_COOKIE_NAME } from './session.constants.js';
 import { SessionGuard } from './session.guard.js';
+import { SessionService } from './session.service.js';
 
-export const SESSION_COOKIE_NAME = 'stocksync.sid';
+export { SESSION_COOKIE_NAME };
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly sessions: SessionService,
+  ) {}
 
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(@Body() body: unknown, @Req() request: Request) {
     const user = await this.authService.authenticate(body);
-    await this.regenerateSession(request);
-    request.session.user = user;
+    await this.sessions.rotate(request);
+    request.session.userId = user.id;
     request.session.csrfToken = randomBytes(32).toString('base64url');
-    return { user, csrfToken: request.session.csrfToken };
+    return { user: toPublicUser(user), csrfToken: request.session.csrfToken };
   }
 
   @Get('synthetic-roles')
@@ -44,27 +50,19 @@ export class AuthController {
   }
 
   @Get('session')
-  getSession(@Req() request: Request) {
-    return {
-      user: request.session.user ?? null,
-      csrfToken: request.session.csrfToken ?? null,
-    };
+  async getSession(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    const userId = request.session.userId;
+    const user = userId ? await this.authService.loadActiveUser(userId) : undefined;
+    if (userId && !user) await this.sessions.end(request, response);
+    if (!user) return { user: null, csrfToken: null };
+    return { user: toPublicUser(user), csrfToken: request.session.csrfToken ?? null };
   }
 
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   @UseGuards(SessionGuard, CsrfGuard)
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
-    await new Promise<void>((resolve, reject) => {
-      request.session.destroy((error) => (error ? reject(error) : resolve()));
-    });
-    response.clearCookie(SESSION_COOKIE_NAME, { httpOnly: true, sameSite: 'lax' });
+    await this.sessions.end(request, response);
     return { loggedOut: true };
-  }
-
-  private regenerateSession(request: Request): Promise<void> {
-    return new Promise((resolve, reject) => {
-      request.session.regenerate((error) => (error ? reject(error) : resolve()));
-    });
   }
 }
