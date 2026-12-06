@@ -1,6 +1,6 @@
 # APP-03 StockSync - Agent Instructions
 
-This repository owns the StockSync backend. Before changes, read `~/Downloads/PORTFOLIO_COMPLETE_AGENT_PLAYBOOK.md` and `~/Downloads/APP-03_STOCKSYNC.md`; those are the full architecture, UX, security, and delivery requirements.
+This repository owns the StockSync backend. Before changes, read `README.md`, `docs/architecture.md` and `docs/openapi.yaml` in this repository.
 
 ## Mandatory code quality
 - TypeScript strict mode. Avoid `any`, unsafe assertions, unchecked promises, silent error swallowing, and broad lint disables.
