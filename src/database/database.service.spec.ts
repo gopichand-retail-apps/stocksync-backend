@@ -2,26 +2,23 @@ import { verify } from '@node-rs/argon2';
 import { DatabaseService } from './database.service.js';
 
 describe('DatabaseService', () => {
-  const originalDataDirectory = process.env.STOCKSYNC_DATA_DIR;
-  const originalNodeEnvironment = process.env.NODE_ENV;
+  const password = 'stocksync-test-password';
   let database: DatabaseService;
 
   beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    delete process.env.STOCKSYNC_DATA_DIR;
+    vi.stubEnv('NODE_ENV', undefined);
+    vi.stubEnv('STOCKSYNC_DATA_DIR', 'memory://');
+    vi.stubEnv('STOCKSYNC_DEMO_PASSWORD', password);
     database = new DatabaseService();
     await database.onModuleInit();
   });
 
   afterAll(async () => {
-    await database.onModuleDestroy();
-    if (originalDataDirectory === undefined) {
-      delete process.env.STOCKSYNC_DATA_DIR;
-    } else {
-      process.env.STOCKSYNC_DATA_DIR = originalDataDirectory;
+    try {
+      await database?.onModuleDestroy();
+    } finally {
+      vi.unstubAllEnvs();
     }
-    if (originalNodeEnvironment === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = originalNodeEnvironment;
   });
 
   it('applies the schema and seeds synthetic locations, SKUs, users, and ledger rows', async () => {
@@ -47,7 +44,7 @@ describe('DatabaseService', () => {
     ]);
 
     expect(result.rows[0]?.password_hash).toMatch(/^\$argon2id\$/);
-    expect(result.rows[0]?.password_hash).not.toContain('stock-demo-only');
+    expect(result.rows[0]?.password_hash).not.toContain(password);
   });
 
   it('keeps migrations and synthetic seed data stable when initialization is repeated', async () => {
@@ -64,31 +61,12 @@ describe('DatabaseService', () => {
   });
 
   it('uses explicit memory mode and hashes the configured synthetic password', async () => {
-    const originalDirectory = process.env.STOCKSYNC_DATA_DIR;
-    const originalDemoPassword = process.env.STOCKSYNC_DEMO_PASSWORD;
-    const password = 'stocksync-test-password';
-    process.env.STOCKSYNC_DATA_DIR = 'memory://';
-    process.env.STOCKSYNC_DEMO_PASSWORD = password;
-    const memoryDatabase = new DatabaseService();
-    let initialized = false;
+    const result = await database.query<{ password_hash: string }>('SELECT password_hash FROM users WHERE email = $1', [
+      'manager@stocksync.test',
+    ]);
+    const passwordHash = result.rows[0]?.password_hash;
+    if (!passwordHash) throw new Error('Configured synthetic user was not seeded');
 
-    try {
-      await memoryDatabase.onModuleInit();
-      initialized = true;
-      const result = await memoryDatabase.query<{ password_hash: string }>(
-        'SELECT password_hash FROM users WHERE email = $1',
-        ['manager@stocksync.test'],
-      );
-      const passwordHash = result.rows[0]?.password_hash;
-      if (!passwordHash) throw new Error('Configured synthetic user was not seeded');
-
-      await expect(verify(passwordHash, password)).resolves.toBe(true);
-    } finally {
-      if (initialized) await memoryDatabase.onModuleDestroy();
-      if (originalDirectory === undefined) delete process.env.STOCKSYNC_DATA_DIR;
-      else process.env.STOCKSYNC_DATA_DIR = originalDirectory;
-      if (originalDemoPassword === undefined) delete process.env.STOCKSYNC_DEMO_PASSWORD;
-      else process.env.STOCKSYNC_DEMO_PASSWORD = originalDemoPassword;
-    }
+    await expect(verify(passwordHash, password)).resolves.toBe(true);
   });
 });

@@ -1,44 +1,21 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import { readFile } from 'node:fs/promises';
-import session from 'express-session';
 import { format } from 'prettier';
 import request from 'supertest';
-import { SESSION_COOKIE_NAME } from './../src/auth/auth.controller.js';
-import { AppModule } from './../src/app.module.js';
-import { ApiExceptionFilter } from './../src/common/api-exception.filter.js';
 import { DatabaseService } from './../src/database/database.service.js';
+import { createInventoryHttpFixture } from './support/inventory-http-fixture.js';
 
 describe('AppController (e2e)', () => {
   let app: INestApplication;
-  let originalDataDirectory: string | undefined;
-  let originalNodeEnvironment: string | undefined;
+  let fixture: Awaited<ReturnType<typeof createInventoryHttpFixture>>;
 
-  beforeAll(() => {
-    originalDataDirectory = process.env.STOCKSYNC_DATA_DIR;
-    originalNodeEnvironment = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'test';
-    delete process.env.STOCKSYNC_DATA_DIR;
+  beforeAll(async () => {
+    fixture = await createInventoryHttpFixture();
+    app = fixture.app;
   });
 
   beforeEach(async () => {
-    const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
-    }).compile();
-
-    app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api/v1');
-    app.use(
-      session({
-        name: SESSION_COOKIE_NAME,
-        secret: 'stocksync-e2e-only-session-secret',
-        resave: false,
-        saveUninitialized: false,
-        cookie: { httpOnly: true, sameSite: 'lax', secure: false },
-      }),
-    );
-    app.useGlobalFilters(new ApiExceptionFilter());
-    await app.init();
+    await fixture.reset();
   });
 
   it('/api/v1/health (GET)', () => {
@@ -356,17 +333,11 @@ describe('AppController (e2e)', () => {
       });
   });
 
-  afterEach(async () => {
-    await app.close();
-  });
-
-  afterAll(() => {
-    if (originalDataDirectory === undefined) {
-      delete process.env.STOCKSYNC_DATA_DIR;
-    } else {
-      process.env.STOCKSYNC_DATA_DIR = originalDataDirectory;
+  afterAll(async () => {
+    try {
+      await app?.close();
+    } finally {
+      vi.unstubAllEnvs();
     }
-    if (originalNodeEnvironment === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = originalNodeEnvironment;
   });
 });

@@ -72,6 +72,13 @@ npm run test:cov
 
 Unit and HTTP e2e tests are both included in coverage runs. Test apps use isolated in-memory PGlite databases; bootstrap checks use an ephemeral loopback port and HTTP e2e requests use ephemeral test servers. The API emits JSON request logs with request/trace IDs, hashed user identifiers, duration, outcome, and safe error codes; cookies, authorization headers, and request bodies are not logged. Inventory mutations are validated server-side, role-gated, idempotency-keyed, and recorded in the stock ledger.
 
+The backend Vitest suites use one worker to bound concurrent PGlite startups. The database, bootstrap,
+and two inventory HTTP specs each open one isolated in-memory fixture per suite. The inventory HTTP
+fixtures reset sessions and reseed stock between cases. Live API tests close their polling clients
+before shutting down the app fixture.
+Coverage requires 90% in each metric overall and 95% in each metric for the inventory read, stock, and transfer services.
+The lint command checks the Vitest configs for duplicate keys.
+
 ## API contract
 
 Receipt retries use the original `Idempotency-Key` and same payload. The server rechecks

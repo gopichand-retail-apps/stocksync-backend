@@ -281,6 +281,7 @@ same-origin polling requests may omit, still needs a valid session). Clients onl
 at most 5 sockets per session and 200 in total are admitted, and a slot is released on disconnect, on engine close and
 for a handshake that fails or is abandoned.
 Joining the namespace still needs a valid session; without one the handshake answers an authentication error.
+The backend lockfile resolves Socket.IO 4.8.4, Engine.IO 6.6.13, Socket.IO Adapter 2.5.9, and `ws` 8.23.1.
 
 Keep private credentials out of public models, browser bundles, logs, URLs, and source archives. No additional runtime network destination or external service is configured. Keep logs limited to the source-defined request/trace and safe aggregate fields. Backups, retention, deletion, and real-user ownership need explicit product/operations decisions before external exposure.
 
@@ -300,12 +301,19 @@ Configured npm scripts, from this repository with Node **24.15.0**; use `npm.cmd
 | `npm.cmd run start`        | `STOCKSYNC_START_SERVER=true nest start`                         |
 | `npm.cmd run start:dev`    | `STOCKSYNC_START_SERVER=true nest start --watch`                 |
 | `npm.cmd run start:prod`   | `STOCKSYNC_START_SERVER=true node dist/main`                     |
-| `npm.cmd run lint`         | `oxlint --type-aware src/ test/ && eslint src test`              |
+| `npm.cmd run lint`         | `oxlint --type-aware src/ test/ && eslint src test vitest.config.ts vitest.config.e2e.ts` |
 | `npm.cmd run test`         | `vitest run`                                                     |
 | `npm.cmd run test:cov`     | `vitest run --coverage`                                          |
 | `npm.cmd run test:e2e`     | `vitest run --config ./vitest.config.e2e.ts`                     |
 
 Install with `npm.cmd ci` and retain [package-lock.json](../package-lock.json). Registry access is required for a clean dependency installation. These commands describe the configured checks; execution results are listed in section 13.
+
+Both Vitest configurations use one worker to bound simultaneous in-memory PGlite boots. The database,
+bootstrap, and two inventory HTTP specs open one isolated fixture per suite and close it on teardown.
+The inventory HTTP fixture clears sessions and reseeds the in-memory business tables between cases.
+The live HTTP fixture closes polling clients before shutting down the server and database.
+The global gate is 90% each for statements, branches, functions, and lines. The read, stock, and transfer
+services each require 95% in all four metrics. ESLint enforces unique keys in both Vitest config files.
 
 The API remains loopback-only. Direct-start storage is `data/stocksync` relative to this repository. On Windows, build, set $env:STOCKSYNC_START_SERVER='true', and run node dist/main.js rather than the preserved Unix npm scripts.
 

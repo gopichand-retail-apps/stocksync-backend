@@ -6,33 +6,22 @@ import { AppService } from './app.service.js';
 
 describe('StockSync server bootstrap', () => {
   let app: INestApplication;
-  let originalDataDirectory: string | undefined;
-  let originalWebOrigin: string | undefined;
-  let originalSessionSecret: string | undefined;
-  let originalNodeEnvironment: string | undefined;
 
   beforeAll(async () => {
-    originalDataDirectory = process.env.STOCKSYNC_DATA_DIR;
-    originalWebOrigin = process.env.WEB_ORIGIN;
-    originalSessionSecret = process.env.SESSION_SECRET;
-    originalNodeEnvironment = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'test';
-    delete process.env.STOCKSYNC_DATA_DIR;
-    process.env.WEB_ORIGIN = 'http://127.0.0.1:5401';
-    delete process.env.SESSION_SECRET;
-    app = await bootstrap(0);
+    vi.stubEnv('NODE_ENV', undefined);
+    vi.stubEnv('PORT', '0');
+    vi.stubEnv('STOCKSYNC_DATA_DIR', 'memory://');
+    vi.stubEnv('WEB_ORIGIN', 'http://127.0.0.1:5401');
+    vi.stubEnv('SESSION_SECRET', undefined);
+    app = await bootstrap();
   });
 
   afterAll(async () => {
-    await app.close();
-    if (originalDataDirectory === undefined) delete process.env.STOCKSYNC_DATA_DIR;
-    else process.env.STOCKSYNC_DATA_DIR = originalDataDirectory;
-    if (originalWebOrigin === undefined) delete process.env.WEB_ORIGIN;
-    else process.env.WEB_ORIGIN = originalWebOrigin;
-    if (originalSessionSecret === undefined) delete process.env.SESSION_SECRET;
-    else process.env.SESSION_SECRET = originalSessionSecret;
-    if (originalNodeEnvironment === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = originalNodeEnvironment;
+    try {
+      await app?.close();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('starts on an ephemeral loopback port and correlates health responses', async () => {
@@ -84,27 +73,12 @@ describe('StockSync server bootstrap', () => {
   });
 
   it('uses PORT and safe in-memory defaults when bootstrap has no explicit port', async () => {
-    const originalPort = process.env.PORT;
-    const originalDataDirectory = process.env.STOCKSYNC_DATA_DIR;
-    const originalNodeEnvironment = process.env.NODE_ENV;
-    process.env.PORT = '0';
-    process.env.STOCKSYNC_DATA_DIR = 'memory://';
-    delete process.env.NODE_ENV;
-    let defaultApp: INestApplication | undefined;
-
-    try {
-      defaultApp = await bootstrap();
-      const response = await request(defaultApp.getHttpServer()).get('/api/v1/health').expect(200);
-      expect(response.body).toEqual({ status: 'ok', service: 'stocksync-api' });
-    } finally {
-      if (defaultApp) await defaultApp.close();
-      if (originalPort === undefined) delete process.env.PORT;
-      else process.env.PORT = originalPort;
-      if (originalDataDirectory === undefined) delete process.env.STOCKSYNC_DATA_DIR;
-      else process.env.STOCKSYNC_DATA_DIR = originalDataDirectory;
-      if (originalNodeEnvironment === undefined) delete process.env.NODE_ENV;
-      else process.env.NODE_ENV = originalNodeEnvironment;
-    }
+    const address = new URL(await app.getUrl());
+    expect(address.hostname).toBe('127.0.0.1');
+    expect(Number(address.port)).toBeGreaterThan(0);
+    expect(address.port).not.toBe('5402');
+    const response = await request(app.getHttpServer()).get('/api/v1/health').expect(200);
+    expect(response.body).toEqual({ status: 'ok', service: 'stocksync-api' });
   });
 
   it('rejects originless and untrusted state-changing requests while allowing local origin aliases', async () => {

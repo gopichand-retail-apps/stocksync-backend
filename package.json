@@ -15,7 +15,7 @@
     "start:dev": "STOCKSYNC_START_SERVER=true nest start --watch",
     "start:debug": "STOCKSYNC_START_SERVER=true nest start --debug --watch",
     "start:prod": "STOCKSYNC_START_SERVER=true node dist/main",
-    "lint": "oxlint --type-aware src/ test/ && eslint src test",
+    "lint": "oxlint --type-aware src/ test/ && eslint src test vitest.config.ts vitest.config.e2e.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",

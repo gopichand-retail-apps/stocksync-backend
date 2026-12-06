@@ -1,12 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
-import session from 'express-session';
 import request from 'supertest';
-import { AppModule } from './../src/app.module.js';
-import { SESSION_COOKIE_NAME } from './../src/auth/auth.controller.js';
-import { ApiExceptionFilter } from './../src/common/api-exception.filter.js';
-import { DatabaseService } from './../src/database/database.service.js';
+import type { DatabaseService } from './../src/database/database.service.js';
+import { createInventoryHttpFixture } from './support/inventory-http-fixture.js';
 
 const PASSWORD = 'stock-demo-only';
 const CENTRAL = 'loc-central';
@@ -25,43 +21,24 @@ interface Row {
 describe('STK-02 assigned locations and live membership', () => {
   let app: INestApplication;
   let database: DatabaseService;
-  let originalDataDirectory: string | undefined;
-  let originalNodeEnvironment: string | undefined;
+  let fixture: Awaited<ReturnType<typeof createInventoryHttpFixture>>;
 
-  beforeAll(() => {
-    originalDataDirectory = process.env.STOCKSYNC_DATA_DIR;
-    originalNodeEnvironment = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'test';
-    delete process.env.STOCKSYNC_DATA_DIR;
+  beforeAll(async () => {
+    fixture = await createInventoryHttpFixture();
+    app = fixture.app;
+    database = fixture.database;
   });
 
   beforeEach(async () => {
-    const moduleFixture = await Test.createTestingModule({ imports: [AppModule] }).compile();
-    app = moduleFixture.createNestApplication();
-    app.setGlobalPrefix('api/v1');
-    app.use(
-      session({
-        name: SESSION_COOKIE_NAME,
-        secret: 'stocksync-stk02-only-session-secret',
-        resave: false,
-        saveUninitialized: false,
-        cookie: { httpOnly: true, sameSite: 'lax', secure: false },
-      }),
-    );
-    app.useGlobalFilters(new ApiExceptionFilter());
-    await app.init();
-    database = app.get(DatabaseService);
+    await fixture.reset();
   });
 
-  afterEach(async () => {
-    await app.close();
-  });
-
-  afterAll(() => {
-    if (originalDataDirectory === undefined) delete process.env.STOCKSYNC_DATA_DIR;
-    else process.env.STOCKSYNC_DATA_DIR = originalDataDirectory;
-    if (originalNodeEnvironment === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = originalNodeEnvironment;
+  afterAll(async () => {
+    try {
+      await app?.close();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   async function signIn(email: string) {

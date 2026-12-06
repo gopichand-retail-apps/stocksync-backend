@@ -43,6 +43,7 @@ export async function startLiveApp(
     throw error;
   }
   const port = (app.getHttpServer().address() as AddressInfo).port;
+  const clients = new Set<PollingClient>();
 
   return {
     app,
@@ -58,12 +59,20 @@ export async function startLiveApp(
         .join('; ');
       return { cookie, csrf: response.body.csrfToken as string };
     },
-    client: (cookie, headers = {}) => new PollingClient({ port, headers: { cookie, origin: WEB_ORIGIN, ...headers } }),
+    client(cookie, headers = {}) {
+      const client = new PollingClient({ port, headers: { cookie, origin: WEB_ORIGIN, ...headers } });
+      clients.add(client);
+      return client;
+    },
     async stop() {
       try {
-        await app.close();
+        await Promise.all([...clients].map((client) => client.close()));
       } finally {
-        restore();
+        try {
+          await app.close();
+        } finally {
+          restore();
+        }
       }
     },
   };
