@@ -18,6 +18,7 @@ export class InventoryReadService {
   constructor(private readonly database: DatabaseService) {}
 
   async listLocations(locationIds: string[]): Promise<LocationItem[]> {
+    if (locationIds.length === 0) return [];
     const result = await this.database.query<LocationItem>(
       `SELECT id, code, name, region FROM locations
        WHERE is_active = TRUE AND id = ANY($1::text[])
@@ -32,6 +33,7 @@ export class InventoryReadService {
     search?: string;
     category?: string;
   }): Promise<InventoryItem[]> {
+    if (filters.locationIds.length === 0) return [];
     const result = await this.database.query<InventoryItem>(
       `SELECT
          s.id AS "skuId", s.sku, s.barcode, s.name, s.category, s.unit,
@@ -102,6 +104,7 @@ export class InventoryReadService {
   }
 
   async listLedger(locationIds: string[], limit = 40): Promise<LedgerEntry[]> {
+    if (locationIds.length === 0) return [];
     const boundedLimit = Math.max(1, Math.min(limit, 100));
     const result = await this.database.query<LedgerEntry>(
       `${ledgerSelect}
@@ -123,6 +126,7 @@ export class InventoryReadService {
   }
 
   async listTransfers(locationIds: string[]): Promise<TransferItem[]> {
+    if (locationIds.length === 0) return [];
     const result = await this.database.query<TransferItem>(
       `SELECT
          transfer.id, transfer.sku_id AS "skuId", sku.sku, sku.name AS "productName",
@@ -144,6 +148,7 @@ export class InventoryReadService {
   }
 
   async listReservations(locationIds: string[]): Promise<ReservationItem[]> {
+    if (locationIds.length === 0) return [];
     const result = await this.database.query<ReservationItem>(
       `SELECT
          reservation.id, reservation.location_id AS "locationId", location.name AS "locationName",

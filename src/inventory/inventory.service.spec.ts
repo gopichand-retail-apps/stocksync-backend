@@ -371,6 +371,35 @@ describe('InventoryService', () => {
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 
+  it('rejects a transfer from a granted location that holds no balance for the product', async () => {
+    await database.query(
+      `INSERT INTO locations (id, code, name, region) VALUES ('loc-empty', 'EMPTY', 'Empty', 'Test')`,
+    );
+    const grantedEmpty: SessionUser = { ...manager, locationIds: [...manager.locationIds, 'loc-empty'] };
+
+    await expect(
+      inventory.createTransfer(
+        { fromLocationId: 'loc-empty', toLocationId: 'loc-north', skuId: 'sku-coffee', quantity: 1 },
+        grantedEmpty,
+        'transfer-empty-source-0001',
+      ),
+    ).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('answers every list with nothing, without a query, for a person with no granted location', async () => {
+    const read = new InventoryReadService(database);
+    const query = vi.spyOn(database, 'query');
+
+    await expect(read.listLocations([])).resolves.toEqual([]);
+    await expect(read.listInventory({ locationIds: [] })).resolves.toEqual([]);
+    await expect(read.listLedger([])).resolves.toEqual([]);
+    await expect(read.listTransfers([])).resolves.toEqual([]);
+    await expect(read.listReservations([])).resolves.toEqual([]);
+
+    expect(query).not.toHaveBeenCalled();
+    query.mockRestore();
+  });
+
   it('rejects reservations that exceed available stock', async () => {
     await expect(
       inventory.reserveStock(
