@@ -2,6 +2,7 @@ import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { RequestHandler } from 'express';
 import { Server } from 'socket.io';
 import { AuthService } from '../auth/auth.service.js';
+import { createHostGuard, createUpgradeGuard } from './host-allowlist.js';
 import { SessionSocketRegistry } from './session-sockets.service.js';
 import { StockEventsService, inventoryEventRooms, inventorySubscriptionRooms } from './stock-events.service.js';
 
@@ -18,6 +19,8 @@ export interface LiveUpdatesOptions {
   auth: AuthService;
   sockets: SessionSocketRegistry;
   events: StockEventsService;
+  /** Extra hostnames besides loopback; handshakes and upgrades with any other Host are refused with 421. */
+  allowedHosts?: ReadonlySet<string>;
   /** How long a connection may stay open without joining the namespace. */
   connectTimeoutMs?: number;
 }
@@ -33,6 +36,8 @@ export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
  */
 export function attachLiveUpdates(options: LiveUpdatesOptions): Server {
   const { httpServer, allowedOrigins, sessionMiddleware, auth, sockets, events } = options;
+  const allowedHosts = options.allowedHosts ?? new Set<string>();
+  httpServer.prependListener('upgrade', createUpgradeGuard(allowedHosts));
   const socketServer = new Server(httpServer, {
     path: '/socket.io',
     cors: { origin: [...allowedOrigins], credentials: true },
@@ -40,6 +45,7 @@ export function attachLiveUpdates(options: LiveUpdatesOptions): Server {
     maxHttpBufferSize: MAX_CLIENT_MESSAGE_BYTES,
     connectTimeout: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
   });
+  socketServer.engine.use(createHostGuard(allowedHosts));
   socketServer.engine.use(sessionMiddleware);
   socketServer.use(async (socket, next) => {
     try {

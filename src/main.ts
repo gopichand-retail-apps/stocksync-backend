@@ -11,6 +11,7 @@ import session from 'express-session';
 import { AppModule } from './app.module.js';
 import { APP_VERSION } from './app-version.js';
 import { ApiExceptionFilter } from './common/api-exception.filter.js';
+import { createHostGuard, parseAllowedHosts } from './common/host-allowlist.js';
 import { attachLiveUpdates } from './common/live-updates.js';
 import { SessionSocketRegistry } from './common/session-sockets.service.js';
 import { StockEventsService } from './common/stock-events.service.js';
@@ -57,6 +58,9 @@ export async function bootstrap(port = Number(process.env.PORT ?? 5402)): Promis
     throw new Error('StockSync local-session mode is not configured for production deployment');
   }
 
+  // Validate before building the app so a bad list fails startup without leaving anything running.
+  const allowedHosts = parseAllowedHosts(process.env.STOCKSYNC_ALLOWED_HOSTS);
+
   const app = await NestFactory.create(AppModule, { bodyParser: false, bufferLogs: true });
   const localWebOrigins = ['http://127.0.0.1:5401', 'http://localhost:5401'];
   const webOrigin = process.env.WEB_ORIGIN ?? localWebOrigins[0];
@@ -79,6 +83,8 @@ export async function bootstrap(port = Number(process.env.PORT ?? 5402)): Promis
     },
   });
 
+  // First middleware: refuse unexpected Host headers (DNS rebinding) before sessions or body parsing.
+  app.use(createHostGuard(allowedHosts));
   app.use(express.json({ limit: '32kb' }));
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
   app.use((request: Request, response: Response, next: NextFunction) => {
@@ -165,6 +171,7 @@ export async function bootstrap(port = Number(process.env.PORT ?? 5402)): Promis
     auth: app.get(AuthService),
     sockets: app.get(SessionSocketRegistry),
     events: app.get(StockEventsService),
+    allowedHosts,
   });
 
   await app.listen(port, '127.0.0.1');

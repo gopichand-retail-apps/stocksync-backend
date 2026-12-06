@@ -268,6 +268,12 @@ Current release limitation: **The OpenAPI duplicate mapping is corrected. Archiv
 
 Only the local simulator controls in the current source are implemented. CORS, a role label, and mode selection do not provide a new production identity boundary.
 
+Host header (STK-R3): the first middleware, before sessions and body parsing, accepts only the `Host` hostnames
+`127.0.0.1`, `localhost` and `[::1]` (any port) plus the comma list in `STOCKSYNC_ALLOWED_HOSTS`, and otherwise answers
+HTTP 421 `{"code":"HOST_NOT_ALLOWED"}` with `Cache-Control: no-store`; this defeats DNS rebinding of a loopback API.
+The same rule guards the Socket.IO polling handshake and, through an `upgrade` listener registered ahead of Engine.IO,
+WebSocket upgrades. A wildcard or malformed entry fails startup before the application is built.
+
 Live-update socket (STK-R1): CORS does not apply to WebSocket upgrades, so the Socket.IO `allowRequest` check refuses
 any handshake whose `Origin` header is present and not an exact match for the allowed origins (a missing `Origin`, which
 same-origin polling requests may omit, still needs a valid session). Clients only receive, so a message is limited to

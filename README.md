@@ -53,6 +53,7 @@ server-side session and all inventory authorization checks.
 - `PORT`: API port; defaults to `5402`.
 - `WEB_ORIGIN`: optional browser-origin override. When unset or set to either StockSync local origin, both `http://127.0.0.1:5401` and `http://localhost:5401` are allowed; any other configured origin is matched exactly.
 - `SESSION_SECRET`: optional session signing secret. Local mode generates a process-only value when unset; restarting the API may require signing in again.
+- `STOCKSYNC_ALLOWED_HOSTS`: optional comma list of extra hostnames (no wildcard, scheme, port or path) accepted in the `Host` header besides `127.0.0.1`, `localhost` and `[::1]` on any port. Any other `Host` gets `421 {"code":"HOST_NOT_ALLOWED"}` with `Cache-Control: no-store`, including on the Socket.IO handshake; `*` or a malformed entry fails startup.
 - `STOCKSYNC_DATA_DIR`: optional local PGlite data directory.
 - `STOCKSYNC_DEMO_PASSWORD`: optional password used when demo users are first seeded.
 
