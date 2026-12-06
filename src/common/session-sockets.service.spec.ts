@@ -53,4 +53,38 @@ describe('SessionSocketRegistry', () => {
     expect(socket.join).toHaveBeenCalledTimes(1);
     await expect(registry.syncSession('session-unknown', [])).resolves.toBeUndefined();
   });
+
+  it('admits at most five sockets per session and refuses the next without tracking it', () => {
+    const registry = new SessionSocketRegistry();
+    for (let index = 0; index < 5; index += 1) {
+      expect(registry.track('session-1', fakeSocket(`s${index}`), [])).toBe(true);
+    }
+
+    expect(registry.track('session-1', fakeSocket('s5'), [])).toBe(false);
+    expect(registry.track('session-2', fakeSocket('other'), [])).toBe(true);
+    expect(registry.count()).toBe(6);
+    expect(registry.disconnectSession('session-1')).toBe(5);
+  });
+
+  it('caps the total at 200 sockets and frees a slot on release', () => {
+    const registry = new SessionSocketRegistry();
+    for (let index = 0; index < 200; index += 1) {
+      expect(registry.track(`session-${index}`, fakeSocket(`s${index}`), [])).toBe(true);
+    }
+
+    expect(registry.track('session-extra', fakeSocket('extra'), [])).toBe(false);
+    registry.release('s0');
+    expect(registry.track('session-extra', fakeSocket('extra'), [])).toBe(true);
+    expect(registry.count()).toBe(200);
+  });
+
+  it('accepts custom limits and does not count a re-tracked socket twice', () => {
+    const registry = new SessionSocketRegistry({ perSession: 1, total: 2 });
+    const socket = fakeSocket('a');
+
+    expect(registry.track('session-1', socket, [])).toBe(true);
+    expect(registry.track('session-1', socket, [])).toBe(true);
+    expect(registry.track('session-1', fakeSocket('b'), [])).toBe(false);
+    expect(registry.count()).toBe(1);
+  });
 });

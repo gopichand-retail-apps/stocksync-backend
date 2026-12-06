@@ -1,9 +1,15 @@
-import type { Server as HttpServer } from 'node:http';
+import type { IncomingMessage, Server as HttpServer } from 'node:http';
 import type { RequestHandler } from 'express';
 import { Server } from 'socket.io';
 import { AuthService } from '../auth/auth.service.js';
 import { SessionSocketRegistry } from './session-sockets.service.js';
 import { StockEventsService, inventoryEventRooms, inventorySubscriptionRooms } from './stock-events.service.js';
+
+/** Browsers always send Origin on a WebSocket upgrade; same-origin polling GETs may omit it. */
+function isAllowedOrigin(request: IncomingMessage, allowedOrigins: Set<string>): boolean {
+  const origin = request.headers.origin;
+  return origin === undefined || allowedOrigins.has(origin);
+}
 
 export interface LiveUpdatesOptions {
   httpServer: HttpServer;
@@ -12,17 +18,27 @@ export interface LiveUpdatesOptions {
   auth: AuthService;
   sockets: SessionSocketRegistry;
   events: StockEventsService;
+  /** How long a connection may stay open without joining the namespace. */
+  connectTimeoutMs?: number;
 }
 
+export const MAX_CLIENT_MESSAGE_BYTES = 16 * 1024;
+export const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+
 /**
- * Attaches the read-only inventory socket. The user is re-read from the database at the handshake, one room
- * is joined per granted location, and the session's sockets are tracked so revocation can close them.
+ * Attaches the read-only inventory socket. The handshake must come from an allowed Origin (CORS does not
+ * apply to WebSocket upgrades), the user is re-read from the database, one room is joined per granted
+ * location, and sockets are tracked per session so revocation can close them and caps can bound them.
+ * Clients only receive, so incoming messages are bounded to 16 KB.
  */
 export function attachLiveUpdates(options: LiveUpdatesOptions): Server {
   const { httpServer, allowedOrigins, sessionMiddleware, auth, sockets, events } = options;
   const socketServer = new Server(httpServer, {
     path: '/socket.io',
     cors: { origin: [...allowedOrigins], credentials: true },
+    allowRequest: (request, callback) => callback(null, isAllowedOrigin(request, allowedOrigins)),
+    maxHttpBufferSize: MAX_CLIENT_MESSAGE_BYTES,
+    connectTimeout: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
   });
   socketServer.engine.use(sessionMiddleware);
   socketServer.use(async (socket, next) => {
@@ -37,7 +53,13 @@ export function attachLiveUpdates(options: LiveUpdatesOptions): Server {
           await socket.join(room);
         }),
       );
-      sockets.track(socket.request.sessionID, socket, rooms);
+      // A client that left during the checks above already fired its close event; do not hold a slot for it.
+      if (socket.conn.readyState !== 'open') return next(new Error('Connection closed'));
+      if (!sockets.track(socket.request.sessionID, socket, rooms)) {
+        return next(new Error('Too many connections'));
+      }
+      // The engine connection also closes when a client leaves before this handshake finishes.
+      socket.conn.once('close', () => sockets.release(socket.id));
       socket.on('disconnect', () => sockets.release(socket.id));
       next();
     } catch {

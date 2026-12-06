@@ -70,6 +70,16 @@ export class PollingClient {
     return answer ?? '';
   }
 
+  /** Sends an Engine.IO close packet, as a browser does when the page goes away. */
+  async close(): Promise<void> {
+    await send(this.options, 'POST', this.path, '1');
+  }
+
+  /** Posts an arbitrary body to the polling transport (used to probe the message size bound). */
+  postRaw(body: string): Promise<RawResponse> {
+    return send(this.options, 'POST', this.path, body);
+  }
+
   /** Returns the packets already queued by the server; only call when at least one is expected. */
   async poll(): Promise<string[]> {
     const response = await send(this.options, 'GET', this.path);

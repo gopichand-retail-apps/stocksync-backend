@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable, Optional } from '@nestjs/common';
 
 /** The few socket.io Socket members the registry needs; a fake satisfies it in unit tests. */
 export interface LiveSocket {
@@ -7,6 +7,14 @@ export interface LiveSocket {
   leave(room: string): unknown;
   disconnect(close?: boolean): unknown;
 }
+
+export interface SocketLimits {
+  perSession: number;
+  total: number;
+}
+
+export const SOCKET_LIMITS = Symbol('STOCKSYNC_SOCKET_LIMITS');
+export const DEFAULT_SOCKET_LIMITS: SocketLimits = { perSession: 5, total: 200 };
 
 interface TrackedSocket {
   socket: LiveSocket;
@@ -18,9 +26,23 @@ interface TrackedSocket {
 @Injectable()
 export class SessionSocketRegistry {
   private readonly bySocketId = new Map<string, TrackedSocket>();
+  private readonly limits: SocketLimits;
 
-  track(sessionId: string, socket: LiveSocket, rooms: string[]): void {
+  constructor(@Optional() @Inject(SOCKET_LIMITS) limits?: SocketLimits) {
+    this.limits = limits ?? DEFAULT_SOCKET_LIMITS;
+  }
+
+  /** Admits a socket unless its session or the whole server is at its cap; a refused socket is not tracked. */
+  track(sessionId: string, socket: LiveSocket, rooms: string[]): boolean {
+    this.bySocketId.delete(socket.id);
+    if (this.bySocketId.size >= this.limits.total) return false;
+    if (this.socketsOf(sessionId).length >= this.limits.perSession) return false;
     this.bySocketId.set(socket.id, { socket, sessionId, rooms: new Set(rooms) });
+    return true;
+  }
+
+  count(): number {
+    return this.bySocketId.size;
   }
 
   release(socketId: string): void {

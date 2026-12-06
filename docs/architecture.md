@@ -268,6 +268,14 @@ Current release limitation: **The OpenAPI duplicate mapping is corrected. Archiv
 
 Only the local simulator controls in the current source are implemented. CORS, a role label, and mode selection do not provide a new production identity boundary.
 
+Live-update socket (STK-R1): CORS does not apply to WebSocket upgrades, so the Socket.IO `allowRequest` check refuses
+any handshake whose `Origin` header is present and not an exact match for the allowed origins (a missing `Origin`, which
+same-origin polling requests may omit, still needs a valid session). Clients only receive, so a message is limited to
+16 KB (`maxHttpBufferSize`); a connection that does not join the namespace within 10 s is closed (`connectTimeout`);
+at most 5 sockets per session and 200 in total are admitted, and a slot is released on disconnect, on engine close and
+for a handshake that fails or is abandoned.
+Joining the namespace still needs a valid session; without one the handshake answers an authentication error.
+
 Keep private credentials out of public models, browser bundles, logs, URLs, and source archives. No additional runtime network destination or external service is configured. Keep logs limited to the source-defined request/trace and safe aggregate fields. Backups, retention, deletion, and real-user ownership need explicit product/operations decisions before external exposure.
 
 ## 9. Design, accessibility, and platform adapters
