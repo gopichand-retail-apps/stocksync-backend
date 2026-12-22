@@ -1,16 +1,6 @@
-import {
-  Body,
-  Controller,
-  ForbiddenException,
-  Get,
-  Headers,
-  Param,
-  Patch,
-  Post,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator.js';
+import { resolveLocationScope } from '../auth/location-scope.js';
 import { RequireRoles } from '../auth/roles.decorator.js';
 import { CsrfGuard } from '../auth/csrf.guard.js';
 import { RolesGuard } from '../auth/roles.guard.js';
@@ -39,17 +29,14 @@ export class InventoryController {
 
   @Get('locations')
   locations(@CurrentUser() user: SessionUser) {
-    const locationId = user.role === 'associate' ? user.homeLocationId : undefined;
-    return this.inventory.listLocations(locationId);
+    return this.inventory.listLocations(user.locationIds);
   }
 
   @Get('inventory')
   inventoryItems(@CurrentUser() user: SessionUser, @Query() query: unknown) {
     const filters = parseInput(InventoryQuerySchema, query);
-    return this.inventory.listInventory({
-      ...filters,
-      locationId: this.scopedLocation(user, filters.locationId),
-    });
+    const { locationId, ...rest } = filters;
+    return this.inventory.listInventory({ ...rest, locationIds: resolveLocationScope(user, locationId) });
   }
 
   @Get('inventory/categories')
@@ -60,30 +47,30 @@ export class InventoryController {
   @Get('overview')
   overview(@CurrentUser() user: SessionUser, @Query() query: unknown) {
     const filters = parseInput(InventoryQuerySchema.pick({ locationId: true }), query);
-    return this.inventory.getOverview(this.scopedLocation(user, filters.locationId));
+    return this.inventory.getOverview(resolveLocationScope(user, filters.locationId));
   }
 
   @Get('ledger')
   ledger(@CurrentUser() user: SessionUser, @Query() query: unknown) {
     const filters = parseInput(LedgerQuerySchema, query);
-    return this.inventory.listLedger(this.scopedLocation(user, filters.locationId), filters.limit);
+    return this.inventory.listLedger(resolveLocationScope(user, filters.locationId), filters.limit);
   }
 
   @Get('ledger/:id')
   ledgerMovement(@CurrentUser() user: SessionUser, @Param('id') rawId: string) {
     const id = parseInput(LedgerMovementIdSchema, rawId);
-    return this.inventory.getLedgerMovement(id, this.scopedLocation(user));
+    return this.inventory.getLedgerMovement(id, user.locationIds);
   }
 
   @Get('transfers')
   transfers(@CurrentUser() user: SessionUser) {
-    return this.inventory.listTransfers(user.role === 'associate' ? user.homeLocationId : undefined);
+    return this.inventory.listTransfers(user.locationIds);
   }
 
   @Get('reservations')
   reservations(@CurrentUser() user: SessionUser, @Query('locationId') requestedLocation?: string) {
     const filters = parseInput(InventoryQuerySchema.pick({ locationId: true }), { locationId: requestedLocation });
-    return this.inventory.listReservations(this.scopedLocation(user, filters.locationId));
+    return this.inventory.listReservations(resolveLocationScope(user, filters.locationId));
   }
 
   @Post('receipts')
@@ -148,17 +135,6 @@ export class InventoryController {
   ) {
     const reservationId = parseInput(ReservationIdSchema, rawId);
     return this.inventory.releaseReservation(reservationId, user, this.idempotencyKey(rawKey));
-  }
-
-  private scopedLocation(user: SessionUser, requestedLocation?: string): string | undefined {
-    if (user.role !== 'associate') return requestedLocation;
-    if (requestedLocation && requestedLocation !== user.homeLocationId) {
-      throw new ForbiddenException({
-        code: 'LOCATION_FORBIDDEN',
-        message: 'Your account cannot access that location',
-      });
-    }
-    return user.homeLocationId;
   }
 
   private idempotencyKey(value: string | undefined): string {

@@ -47,6 +47,7 @@ export class InventoryTransferService {
     user: SessionUser,
     key: string,
   ): Promise<TransferResult> {
+    this.transactions.assertLocationAccess(user, input.fromLocationId);
     if (input.fromLocationId === input.toLocationId) {
       throw new ConflictException('Choose two different locations');
     }

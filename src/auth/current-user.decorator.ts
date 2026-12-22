@@ -3,8 +3,7 @@ import type { Request } from 'express';
 import type { SessionUser } from './auth.types.js';
 
 export const CurrentUser = createParamDecorator((_data: unknown, context: ExecutionContext): SessionUser => {
-  const request = context.switchToHttp().getRequest<Request>();
-  const user = request.session.user;
+  const user = context.switchToHttp().getRequest<Request>().authUser;
   if (user) return user;
   throw new UnauthorizedException({ code: 'AUTH_REQUIRED', message: 'Sign in to continue' });
 });

@@ -20,6 +20,7 @@ describe('Inventory workflow edge cases', () => {
     displayName: 'Morgan Patel',
     role: 'inventory_manager',
     homeLocationId: 'loc-central',
+    locationIds: ['loc-central', 'loc-harbor', 'loc-north'],
   };
   const associate: SessionUser = {
     id: 'user-associate',
@@ -27,6 +28,7 @@ describe('Inventory workflow edge cases', () => {
     displayName: 'Jamie Lee',
     role: 'associate',
     homeLocationId: 'loc-central',
+    locationIds: ['loc-central'],
   };
   let database: DatabaseService;
   let inventory: InventoryService;
@@ -56,24 +58,28 @@ describe('Inventory workflow edge cases', () => {
   });
 
   it('supports unfiltered reads, default ledger limits, and the lower limit bound', async () => {
-    const items = await inventory.listInventory({});
-    const overview = await inventory.getOverview();
-    const defaultLedger = await inventory.listLedger();
-    const minimumLedger = await inventory.listLedger(undefined, 0);
+    const items = await inventory.listInventory({ locationIds: ['loc-central', 'loc-harbor', 'loc-north'] });
+    const overview = await inventory.getOverview(['loc-central', 'loc-harbor', 'loc-north']);
+    const defaultLedger = await inventory.listLedger(['loc-central', 'loc-harbor', 'loc-north']);
+    const minimumLedger = await inventory.listLedger(['loc-central', 'loc-harbor', 'loc-north'], 0);
 
     expect(items).toHaveLength(18);
     expect(overview.metrics.skuCount).toBe(6);
     expect(defaultLedger.length).toBeGreaterThan(1);
     expect(minimumLedger).toHaveLength(1);
-    await expect(inventory.listTransfers()).resolves.toEqual([]);
-    await expect(inventory.listReservations()).resolves.toEqual([]);
+    await expect(inventory.listTransfers(['loc-central', 'loc-harbor', 'loc-north'])).resolves.toEqual([]);
+    await expect(inventory.listReservations(['loc-central', 'loc-harbor', 'loc-north'])).resolves.toEqual([]);
   });
 
   it('uses zero-valued overview defaults when aggregate queries return no rows', async () => {
     const emptyDatabase = {
       query: async () => ({ rows: [] }),
     } as unknown as DatabaseService;
-    const overview = await new InventoryReadService(emptyDatabase).getOverview();
+    const overview = await new InventoryReadService(emptyDatabase).getOverview([
+      'loc-central',
+      'loc-harbor',
+      'loc-north',
+    ]);
 
     expect(overview.metrics).toEqual({
       skuCount: 0,
@@ -87,7 +93,7 @@ describe('Inventory workflow edge cases', () => {
   });
 
   it('allows associates to receive stock at their home location', async () => {
-    const before = (await inventory.listInventory({ locationId: associate.homeLocationId })).find(
+    const before = (await inventory.listInventory({ locationIds: [associate.homeLocationId] })).find(
       (item) => item.skuId === 'sku-coffee',
     );
     if (!before) throw new Error('Seeded test inventory is missing');
@@ -117,7 +123,7 @@ describe('Inventory workflow edge cases', () => {
   });
 
   it('replays a cycle count without applying its variance twice', async () => {
-    const current = (await inventory.listInventory({ locationId: 'loc-central' })).find(
+    const current = (await inventory.listInventory({ locationIds: ['loc-central'] })).find(
       (item) => item.skuId === 'sku-oat-milk',
     );
     if (!current) throw new Error('Seeded test inventory is missing');
@@ -130,7 +136,7 @@ describe('Inventory workflow edge cases', () => {
 
     const first = await inventory.reconcileCount(input, manager, 'cycle-count-replay-edge-0001');
     const replay = await inventory.reconcileCount(input, manager, 'cycle-count-replay-edge-0001');
-    const updated = (await inventory.listInventory({ locationId: current.locationId })).find(
+    const updated = (await inventory.listInventory({ locationIds: [current.locationId] })).find(
       (item) => item.skuId === current.skuId,
     );
 
@@ -146,14 +152,14 @@ describe('Inventory workflow edge cases', () => {
       delta: 1,
       note: 'audit correction',
     };
-    const before = (await inventory.listInventory({ locationId: input.locationId })).find(
+    const before = (await inventory.listInventory({ locationIds: [input.locationId] })).find(
       (item) => item.skuId === input.skuId,
     );
     if (!before) throw new Error('Seeded test inventory is missing');
 
     const first = await inventory.adjustStock(input, manager, 'adjustment-replay-edge-0001');
     const replay = await inventory.adjustStock(input, manager, 'adjustment-replay-edge-0001');
-    const after = (await inventory.listInventory({ locationId: input.locationId })).find(
+    const after = (await inventory.listInventory({ locationIds: [input.locationId] })).find(
       (item) => item.skuId === input.skuId,
     );
 
@@ -168,10 +174,10 @@ describe('Inventory workflow edge cases', () => {
       skuId: 'sku-soap',
       quantity: 1,
     };
-    const sourceBefore = (await inventory.listInventory({ locationId: input.fromLocationId })).find(
+    const sourceBefore = (await inventory.listInventory({ locationIds: [input.fromLocationId] })).find(
       (item) => item.skuId === input.skuId,
     );
-    const destinationBefore = (await inventory.listInventory({ locationId: input.toLocationId })).find(
+    const destinationBefore = (await inventory.listInventory({ locationIds: [input.toLocationId] })).find(
       (item) => item.skuId === input.skuId,
     );
     if (!sourceBefore || !destinationBefore) throw new Error('Seeded transfer inventory is missing');
@@ -180,10 +186,10 @@ describe('Inventory workflow edge cases', () => {
     const creationReplay = await inventory.createTransfer(input, manager, 'transfer-replay-edge-create-01');
     const received = await inventory.receiveTransfer(created.id, manager, 'transfer-replay-edge-receive-01');
     const receiptReplay = await inventory.receiveTransfer(created.id, manager, 'transfer-replay-edge-receive-01');
-    const sourceAfter = (await inventory.listInventory({ locationId: input.fromLocationId })).find(
+    const sourceAfter = (await inventory.listInventory({ locationIds: [input.fromLocationId] })).find(
       (item) => item.skuId === input.skuId,
     );
-    const destinationAfter = (await inventory.listInventory({ locationId: input.toLocationId })).find(
+    const destinationAfter = (await inventory.listInventory({ locationIds: [input.toLocationId] })).find(
       (item) => item.skuId === input.skuId,
     );
 
@@ -208,7 +214,7 @@ describe('Inventory workflow edge cases', () => {
         actorId: manager.id,
       }),
     );
-    const entry = (await inventory.listLedger('loc-central', 100)).find((item) => item.id === id);
+    const entry = (await inventory.listLedger(['loc-central'], 100)).find((item) => item.id === id);
 
     expect(entry).toMatchObject({ referenceId: null, note: null });
   });
@@ -224,7 +230,7 @@ describe('Inventory workflow edge cases', () => {
     );
 
     await expect(inventory.receiveStock(input, manager, key)).rejects.toBeInstanceOf(InternalServerErrorException);
-    const current = (await inventory.listInventory({ locationId: input.locationId })).find(
+    const current = (await inventory.listInventory({ locationIds: [input.locationId] })).find(
       (item) => item.skuId === input.skuId,
     );
     expect(current?.onHand).toBe(receipt.onHand);
@@ -261,7 +267,7 @@ describe('Inventory workflow edge cases', () => {
     await expect(
       inventory.receiveTransfer(transfer.id, manager, 'missing-destination-receive-edge-01'),
     ).rejects.toBeInstanceOf(NotFoundException);
-    const remaining = await inventory.listTransfers(transfer.toLocationId);
+    const remaining = await inventory.listTransfers([transfer.toLocationId]);
     expect(remaining.find((item) => item.id === transfer.id)?.status).toBe('in_transit');
   });
 

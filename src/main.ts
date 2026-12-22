@@ -8,12 +8,15 @@ import pino from 'pino';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
 import { pinoHttp } from 'pino-http';
 import session from 'express-session';
-import { Server } from 'socket.io';
 import { AppModule } from './app.module.js';
 import { APP_VERSION } from './app-version.js';
 import { ApiExceptionFilter } from './common/api-exception.filter.js';
-import { StockEventsService, inventoryEventRooms, inventorySubscriptionRooms } from './common/stock-events.service.js';
-import { SESSION_COOKIE_NAME } from './auth/auth.controller.js';
+import { createHostGuard, parseAllowedHosts } from './common/host-allowlist.js';
+import { attachLiveUpdates } from './common/live-updates.js';
+import { SessionSocketRegistry } from './common/session-sockets.service.js';
+import { StockEventsService } from './common/stock-events.service.js';
+import { AuthService } from './auth/auth.service.js';
+import { SESSION_COOKIE_NAME } from './auth/session.constants.js';
 
 const requestIdPattern = /^[a-zA-Z0-9._-]{8,64}$/;
 
@@ -22,7 +25,7 @@ type LogRequest = {
   headers: IncomingHttpHeaders;
   method?: string;
   url?: string;
-  session?: { user?: { id: string } };
+  session?: { userId?: string };
 };
 
 type LogResponse = Pick<ServerResponse, 'getHeader' | 'statusCode'>;
@@ -31,7 +34,7 @@ function completionLogFields(request: LogRequest, response: LogResponse, session
   const traceHeader = request.headers['x-trace-id'];
   const requestId = String(request.id);
   const errorCode = response.getHeader('X-Error-Code');
-  const userId = request.session?.user?.id;
+  const userId = request.session?.userId;
   const userIdHash = userId ? createHash('sha256').update(`${sessionSecret}:${userId}`).digest('hex') : undefined;
 
   return {
@@ -55,6 +58,9 @@ export async function bootstrap(port = Number(process.env.PORT ?? 5402)): Promis
     throw new Error('StockSync local-session mode is not configured for production deployment');
   }
 
+  // Validate before building the app so a bad list fails startup without leaving anything running.
+  const allowedHosts = parseAllowedHosts(process.env.STOCKSYNC_ALLOWED_HOSTS);
+
   const app = await NestFactory.create(AppModule, { bodyParser: false, bufferLogs: true });
   const localWebOrigins = ['http://127.0.0.1:5401', 'http://localhost:5401'];
   const webOrigin = process.env.WEB_ORIGIN ?? localWebOrigins[0];
@@ -77,6 +83,8 @@ export async function bootstrap(port = Number(process.env.PORT ?? 5402)): Promis
     },
   });
 
+  // First middleware: refuse unexpected Host headers (DNS rebinding) before sessions or body parsing.
+  app.use(createHostGuard(allowedHosts));
   app.use(express.json({ limit: '32kb' }));
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
   app.use((request: Request, response: Response, next: NextFunction) => {
@@ -156,27 +164,14 @@ export async function bootstrap(port = Number(process.env.PORT ?? 5402)): Promis
   app.enableShutdownHooks();
   await app.init();
 
-  const socketServer = new Server(app.getHttpServer(), {
-    path: '/socket.io',
-    cors: { origin: [...allowedOrigins], credentials: true },
-  });
-  socketServer.engine.use(sessionMiddleware);
-  socketServer.use((socket, next) => {
-    const user = socket.request.session?.user;
-    if (!user) return next(new Error('Authentication required'));
-
-    const roomJoin = Promise.all(
-      inventorySubscriptionRooms(user).map(async (room) => {
-        await socket.join(room);
-      }),
-    );
-    void roomJoin.then(
-      () => next(),
-      () => next(new Error('Inventory subscription unavailable')),
-    );
-  });
-  app.get(StockEventsService).attachPublisher((event) => {
-    socketServer.to(inventoryEventRooms(event.locationId)).emit('inventory.updated', event);
+  attachLiveUpdates({
+    httpServer: app.getHttpServer(),
+    allowedOrigins,
+    sessionMiddleware,
+    auth: app.get(AuthService),
+    sockets: app.get(SessionSocketRegistry),
+    events: app.get(StockEventsService),
+    allowedHosts,
   });
 
   await app.listen(port, '127.0.0.1');

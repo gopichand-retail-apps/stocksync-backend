@@ -5,6 +5,8 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['src/**/*.spec.ts', 'test/**/*.e2e-spec.ts'],
+    // PGlite boots a WebAssembly database in integration tests. Limit test workers to one per run.
+    maxWorkers: 1,
     hookTimeout: 30000,
     coverage: {
       provider: 'v8',
@@ -16,24 +18,6 @@ export default defineConfig({
         lines: 90,
         statements: 90,
         functions: 90,
-        'src/inventory/inventory-read.service.ts': {
-          branches: 95,
-          functions: 95,
-          lines: 95,
-          statements: 95,
-        },
-        'src/inventory/inventory-stock.service.ts': {
-          branches: 95,
-          functions: 95,
-          lines: 95,
-          statements: 95,
-        },
-        'src/inventory/inventory-transfer.service.ts': {
-          branches: 95,
-          functions: 95,
-          lines: 95,
-          statements: 95,
-        },
         'src/inventory/inventory-read.service.ts': {
           branches: 95,
           functions: 95,

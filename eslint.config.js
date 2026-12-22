@@ -6,7 +6,7 @@ import { defineConfig, globalIgnores } from 'eslint/config';
 export default defineConfig([
   globalIgnores(['dist', 'coverage', 'data']),
   {
-    files: ['src/**/*.ts', 'test/**/*.ts'],
+    files: ['src/**/*.ts', 'test/**/*.ts', 'vitest.config*.ts'],
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     languageOptions: { globals: globals.node },
     rules: {
@@ -23,5 +23,9 @@ export default defineConfig([
       'max-params': ['error', 4],
       '@typescript-eslint/no-explicit-any': 'error',
     },
+  },
+  {
+    files: ['vitest.config*.ts'],
+    rules: { 'no-dupe-keys': 'error' },
   },
 ]);

@@ -7,6 +7,10 @@ info:
   description: >-
     Local synthetic-data inventory API. Production startup is disabled until
     production session, database, TLS, and operational controls are designed.
+
+    Access is limited by location grants: a user reads and changes stock only at granted locations. Role,
+    activity and grants are re-read on every request, so a deactivated user receives 401 `SESSION_REVOKED` and a
+    downgraded role receives 403 `ROLE_REQUIRED` on the next request.
 servers:
   - url: http://127.0.0.1:5402/api/v1
     description: Loopback-only local development API
@@ -132,6 +136,9 @@ paths:
       tags: [Authentication]
       summary: Get current session
       operationId: getSession
+      description: >-
+        The user is re-read from the database, so a role change shows at once. A user who has been deactivated or
+        removed gets the signed-out values and the session is ended.
       security: []
       responses:
         '200':
@@ -165,7 +172,7 @@ paths:
                   loggedOut:
                     const: true
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
 
@@ -174,7 +181,7 @@ paths:
       tags: [Inventory]
       summary: List authorized locations
       operationId: listLocations
-      description: Associates receive only their home location; managers and auditors can read all active locations.
+      description: Returns only the active locations the caller is granted (location_grants).
       security:
         - sessionCookie: []
       responses:
@@ -187,14 +194,16 @@ paths:
                 items:
                   $ref: '#/components/schemas/Location'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
 
   /inventory:
     get:
       tags: [Inventory]
       summary: List filtered inventory
       operationId: listInventory
-      description: Associates are scoped to their home location; managers and auditors may request any location.
+      description: >-
+        Rows are limited to the caller's granted locations. A `locationId` that is not granted answers 404
+        `LOCATION_NOT_FOUND`, exactly as an unknown location does.
       security:
         - sessionCookie: []
       parameters:
@@ -224,9 +233,11 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
+        '404':
+          $ref: '#/components/responses/LocationNotFound'
 
   /inventory/categories:
     get:
@@ -246,14 +257,14 @@ paths:
                 items:
                   type: string
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
 
   /overview:
     get:
       tags: [Inventory]
       summary: Get inventory overview
       operationId: getOverview
-      description: Associates are scoped to their home location; managers and auditors may request any location.
+      description: Limited to the caller's granted locations; a `locationId` that is not granted answers 404 `LOCATION_NOT_FOUND`.
       security:
         - sessionCookie: []
       parameters:
@@ -271,16 +282,18 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
+        '404':
+          $ref: '#/components/responses/LocationNotFound'
 
   /ledger:
     get:
       tags: [Ledger]
       summary: List stock ledger entries
       operationId: listLedger
-      description: Associates are scoped to their home location; managers and auditors may request any location.
+      description: Limited to the caller's granted locations; a `locationId` that is not granted answers 404 `LOCATION_NOT_FOUND`.
       security:
         - sessionCookie: []
       parameters:
@@ -307,16 +320,20 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
+        '404':
+          $ref: '#/components/responses/LocationNotFound'
 
   /ledger/{id}:
     get:
       tags: [Ledger]
       summary: Retrieve one stock movement by ID
       operationId: getLedgerMovement
-      description: Returns an authorized movement even after it leaves the recent ledger list.
+      description: >-
+        Returns a movement at a granted location even after it leaves the recent ledger list. A movement at
+        any other location answers 404, identical to a movement that does not exist.
       security:
         - sessionCookie: []
       parameters:
@@ -336,9 +353,9 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '404':
-          description: The movement is missing or outside the caller's location scope.
+          description: The movement is missing or at a location the caller is not granted.
           content:
             application/json:
               schema:
@@ -349,7 +366,7 @@ paths:
       tags: [Transfers]
       summary: List authorized transfers
       operationId: listTransfers
-      description: Associates see transfers involving their home location; managers and auditors can read all transfers.
+      description: Transfers whose source or destination is a location the caller is granted.
       security:
         - sessionCookie: []
       responses:
@@ -362,12 +379,14 @@ paths:
                 items:
                   $ref: '#/components/schemas/Transfer'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
     post:
       tags: [Transfers]
       summary: Create a stock transfer
       operationId: createTransfer
-      description: Inventory managers only. Source and destination must be distinct and authorized locations.
+      description: >-
+        Inventory managers only. Source and destination must be distinct. The caller needs a grant at the source; an
+        ungranted source answers 404 `LOCATION_NOT_FOUND`. Receiving needs a grant at the destination.
       security:
         - sessionCookie: []
       parameters:
@@ -389,7 +408,7 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
         '404':
@@ -422,7 +441,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReceivedTransfer'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
         '404':
@@ -435,7 +454,7 @@ paths:
       tags: [Inventory]
       summary: Receive stock
       operationId: receiveStock
-      description: Associates and inventory managers may receive stock within their authorized location scope.
+      description: Associates and inventory managers may receive stock at a granted location; any other location answers 404.
       security:
         - sessionCookie: []
       parameters:
@@ -457,7 +476,7 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
         '404':
@@ -492,7 +511,7 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
         '404':
@@ -527,7 +546,7 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
         '404':
@@ -540,7 +559,7 @@ paths:
       tags: [Reservations]
       summary: List active reservations
       operationId: listReservations
-      description: Associates are scoped to their home location; managers and auditors may request any location.
+      description: Limited to the caller's granted locations; a `locationId` that is not granted answers 404 `LOCATION_NOT_FOUND`.
       security:
         - sessionCookie: []
       parameters:
@@ -560,9 +579,11 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
+        '404':
+          $ref: '#/components/responses/LocationNotFound'
     post:
       tags: [Reservations]
       summary: Reserve stock
@@ -589,7 +610,7 @@ paths:
         '400':
           $ref: '#/components/responses/ApiError'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
         '404':
@@ -622,7 +643,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/ReleaseResult'
         '401':
-          $ref: '#/components/responses/ApiError'
+          $ref: '#/components/responses/Unauthenticated'
         '403':
           $ref: '#/components/responses/ApiError'
         '404':
@@ -655,6 +676,37 @@ components:
         pattern: '^[A-Za-z0-9._:-]{16,128}$'
       description: Unique key scoped to authenticated user and operation.
   responses:
+    Unauthenticated:
+      description: >-
+        No session (`AUTH_REQUIRED`), or the session's user was deactivated or removed since sign-in
+        (`SESSION_REVOKED`). The session is destroyed and its live sockets are disconnected on revocation.
+      headers:
+        X-Error-Code:
+          schema:
+            type: string
+            enum: [AUTH_REQUIRED, SESSION_REVOKED]
+        X-Request-ID:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    LocationNotFound:
+      description: >-
+        The location is not granted to the caller, or does not exist (`LOCATION_NOT_FOUND`). The two cases are
+        indistinguishable by design.
+      headers:
+        X-Error-Code:
+          schema:
+            type: string
+        X-Request-ID:
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     ApiError:
       description: Stable API error response; internal exceptions do not expose stack traces.
       headers:

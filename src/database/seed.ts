@@ -71,13 +71,24 @@ const skus = [
   },
 ];
 
-const demoUsers = [
+interface DemoUser {
+  id: string;
+  email: string;
+  displayName: string;
+  role: string;
+  locationId: string;
+  /** Locations the user may act at; omitted means every seeded location (the pre-STK-02 behavior). */
+  grantedLocationIds?: string[];
+}
+
+const demoUsers: DemoUser[] = [
   {
     id: 'user-associate',
     email: 'associate@stocksync.test',
     displayName: 'Jamie Lee',
     role: 'associate',
     locationId: 'loc-central',
+    grantedLocationIds: ['loc-central'],
   },
   {
     id: 'user-manager',
@@ -92,6 +103,23 @@ const demoUsers = [
     displayName: 'Taylor Kim',
     role: 'auditor',
     locationId: 'loc-central',
+  },
+  // STK-02 isolation pair: one manager and one auditor granted a single location.
+  {
+    id: 'user-manager-north',
+    email: 'manager.north@stocksync.test',
+    displayName: 'Riley Chen',
+    role: 'inventory_manager',
+    locationId: 'loc-north',
+    grantedLocationIds: ['loc-north'],
+  },
+  {
+    id: 'user-auditor-north',
+    email: 'auditor.north@stocksync.test',
+    displayName: 'Sam Ortiz',
+    role: 'auditor',
+    locationId: 'loc-north',
+    grantedLocationIds: ['loc-north'],
   },
 ];
 
@@ -109,7 +137,8 @@ export async function seedDemoData(database: PGlite): Promise<void> {
   if ((countResult.rows[0]?.count ?? 0) > 0) return;
 
   const password = process.env.STOCKSYNC_DEMO_PASSWORD ?? 'stock-demo-only';
-  const passwordHashes = await Promise.all(demoUsers.map(() => hash(password)));
+  // One synthetic password for every demo account, so one hash serves them all.
+  const passwordHash = await hash(password);
 
   await database.transaction(async (tx) => {
     for (const location of locations) {
@@ -121,16 +150,15 @@ export async function seedDemoData(database: PGlite): Promise<void> {
       ]);
     }
 
-    for (let index = 0; index < demoUsers.length; index += 1) {
-      const user = demoUsers[index];
-      const passwordHash = passwordHashes[index];
-      if (!user || !passwordHash) continue;
-
+    for (const user of demoUsers) {
       await tx.query(
         `INSERT INTO users (id, email, display_name, role, password_hash, home_location_id)
          VALUES ($1, $2, $3, $4, $5, $6)`,
         [user.id, user.email, user.displayName, user.role, passwordHash, user.locationId],
       );
+      for (const locationId of user.grantedLocationIds ?? locations.map((location) => location.id)) {
+        await tx.query('INSERT INTO location_grants (user_id, location_id) VALUES ($1, $2)', [user.id, locationId]);
+      }
     }
 
     for (const sku of skus) {

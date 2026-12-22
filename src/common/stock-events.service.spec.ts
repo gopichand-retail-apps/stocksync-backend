@@ -1,11 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionUser } from '../auth/auth.types.js';
-import {
-  ALL_INVENTORY_ROOM,
-  inventoryEventRooms,
-  inventoryLocationRoom,
-  inventorySubscriptionRooms,
-} from './stock-events.service.js';
+import { inventoryEventRooms, inventoryLocationRoom, inventorySubscriptionRooms } from './stock-events.service.js';
 
 const associate: SessionUser = {
   id: 'user-associate',
@@ -13,19 +8,26 @@ const associate: SessionUser = {
   displayName: 'Jamie Lee',
   role: 'associate',
   homeLocationId: 'loc-central',
+  locationIds: ['loc-central'],
 };
 
 describe('StockSync live event room access', () => {
-  it('limits associates to their home location', () => {
+  it('subscribes a user to one room per granted location', () => {
     expect(inventorySubscriptionRooms(associate)).toEqual([inventoryLocationRoom('loc-central')]);
+    expect(
+      inventorySubscriptionRooms({ ...associate, role: 'inventory_manager', locationIds: ['loc-north', 'loc-harbor'] }),
+    ).toEqual([inventoryLocationRoom('loc-north'), inventoryLocationRoom('loc-harbor')]);
   });
 
-  it('allows manager and auditor subscriptions to all inventory locations', () => {
-    expect(inventorySubscriptionRooms({ ...associate, role: 'inventory_manager' })).toEqual([ALL_INVENTORY_ROOM]);
-    expect(inventorySubscriptionRooms({ ...associate, role: 'auditor' })).toEqual([ALL_INVENTORY_ROOM]);
+  it('never subscribes managers or auditors to a shared all-locations room', () => {
+    for (const role of ['inventory_manager', 'auditor'] as const) {
+      const rooms = inventorySubscriptionRooms({ ...associate, role, locationIds: ['loc-north'] });
+      expect(rooms).toEqual([inventoryLocationRoom('loc-north')]);
+    }
+    expect(inventorySubscriptionRooms({ ...associate, role: 'auditor', locationIds: [] })).toEqual([]);
   });
 
-  it('publishes changes to the changed location and authorized global readers', () => {
-    expect(inventoryEventRooms('loc-north')).toEqual([inventoryLocationRoom('loc-north'), ALL_INVENTORY_ROOM]);
+  it('publishes a change only to the room of the changed location', () => {
+    expect(inventoryEventRooms('loc-north')).toEqual([inventoryLocationRoom('loc-north')]);
   });
 });
